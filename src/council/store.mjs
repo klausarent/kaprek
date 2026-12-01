@@ -149,11 +149,17 @@ export function openConsultations(dataDir) {
       return decorate(require(id));
     },
 
-    /** Newest first, optionally for one chat. */
+    /** Newest first, optionally for one chat. Ties go to the later queued event. */
     list({ chatId = null, limit = 50 } = {}) {
       return [...entries.values()]
-        .filter((entry) => chatId === null || entry.chatId === chatId)
-        .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))
+        .map((entry, index) => ({ entry, index }))
+        .filter(({ entry }) => chatId === null || entry.chatId === chatId)
+        .sort((a, b) => {
+          const byTime = String(b.entry.startedAt).localeCompare(String(a.entry.startedAt));
+          if (byTime !== 0) return byTime;
+          return b.index - a.index;
+        })
+        .map(({ entry }) => entry)
         .slice(0, limit)
         .map(decorate);
     },
