@@ -80,6 +80,20 @@ describe('chooseSession', () => {
     expect(s.pick.account.id).toBe('konto2');
   });
 
+  it('passes probeModel from accounts.json to the probe function', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-probe-model-'));
+    fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null }], probeModel: 'example-model' }));
+    const now = Date.now();
+    writeQuota(dataDir, { seenAt: new Date(now - 3 * 3600_000).toISOString(), windows: { '5h': { usedPercent: 40, resetsAt: null } } }, 'h', 'konto1');
+    let capturedModel;
+    const probeFn = ({ model }) => {
+      capturedModel = model;
+      return { seenAt: new Date().toISOString(), status: 'rejected', windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } }, source: 'probe' };
+    };
+    refreshStale({ dataDir, env: {}, envFile: null, now, probeFn });
+    expect(capturedModel).toBe('example-model');
+  });
+
   it('a probe that learns nothing keeps the old reading', () => {
     const now = Date.now();
     writeQuota(dataDir, { seenAt: new Date(now - 3 * 3600_000).toISOString(), windows: { '5h': { usedPercent: 40, resetsAt: null } } }, 'h', 'konto1');

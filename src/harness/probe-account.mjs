@@ -8,9 +8,9 @@
 // so a reading from this morning says little about now — on 24.10.2026
 // konto3 read 23 % from 12:01 and was at 100 % by 14:15.
 //
-// The probe is one Claude Code turn on that account: haiku, no tools, no
-// settings files (so no hooks), no MCP servers, nothing persisted, from an
-// empty directory. Claude Code reports the windows as a rate_limit_event
+// The probe is one Claude Code turn on that account: the probe model (haiku
+// unless accounts.json sets probeModel), no tools, no settings files (so no
+// hooks), no MCP servers, nothing persisted, from an empty directory. Claude Code reports the windows as a rate_limit_event
 // before the answer. A full account is rejected at no cost; one with room
 // costs about 11k haiku cache tokens and three seconds. /api/oauth/usage
 // would be free, but a `claude setup-token` token lacks its user:profile
@@ -23,6 +23,7 @@ import { resolveCli } from './claude-code.mjs';
 
 const ALIASES = { five_hour: '5h', seven_day: '7d' };
 const AUTH_RE = /OAuth token (has )?expired|authentication_error|invalid bearer token|invalid x-api-key|Please run \/login|Not logged in/i;
+export const DEFAULT_PROBE_MODEL = 'haiku';
 
 function isoOf(raw) {
   const n = Number.parseFloat(raw);
@@ -59,7 +60,7 @@ export function probeDir() {
  * sessionEnv). Returns a snapshot, an auth-error snapshot, or null when the
  * probe said nothing usable (network down, CLI missing).
  */
-export function probeAccount({ env, cwd = probeDir(), spawnFn = spawnSync, timeoutMs = 60_000, now = Date.now } = {}) {
+export function probeAccount({ env, cwd = probeDir(), spawnFn = spawnSync, timeoutMs = 60_000, now = Date.now, model = DEFAULT_PROBE_MODEL } = {}) {
   const { command, useShell } = resolveCli(env);
   try {
     fs.mkdirSync(cwd, { recursive: true });
@@ -68,7 +69,7 @@ export function probeAccount({ env, cwd = probeDir(), spawnFn = spawnSync, timeo
   }
   // `--tools ""` turns every tool off; through cmd.exe the empty argument
   // has to be spelled out or it vanishes.
-  const args = ['-p', '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--max-turns', '1', '--setting-sources', 'project', '--strict-mcp-config', '--tools', useShell ? '""' : '', '--no-session-persistence', '--disable-slash-commands'];
+  const args = ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--max-turns', '1', '--setting-sources', 'project', '--strict-mcp-config', '--tools', useShell ? '""' : '', '--no-session-persistence', '--disable-slash-commands'];
   let r;
   try {
     r = spawnFn(command, args, { cwd, env, input: 'Antworte nur mit: ok', encoding: 'utf8', timeout: timeoutMs, shell: useShell, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });

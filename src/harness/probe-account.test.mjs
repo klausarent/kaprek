@@ -65,6 +65,14 @@ describe('probeAccount', () => {
     expect(options.cwd).toBe(cwd);
   });
 
+  it('runs the model from the model option instead of the default', () => {
+    const { fn, calls } = fake('');
+    probeAccount({ env, cwd, spawnFn: fn, model: 'example-model' });
+    const { args } = calls[0];
+    expect(args).toEqual(expect.arrayContaining(['--model', 'example-model']));
+    expect(args).not.toContain('haiku');
+  });
+
   it('spells the empty tool list out when it goes through cmd.exe', () => {
     const { fn, calls } = fake('');
     probeAccount({ env: { ...env, KAPREK_CLAUDE_PATH: 'claude.cmd' }, cwd, spawnFn: fn });

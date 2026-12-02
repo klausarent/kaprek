@@ -94,7 +94,7 @@ function credentials(accounts, { env, envFile, loginOrg }) {
  * Returns [{id, result: 'ok' | 'auth-error' | 'none'}].
  */
 export function refreshStale({ dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), loginOrg = loginOrgFrom(), probeFn = probeAccount, lock = acquireProbeLock } = {}) {
-  const { accounts, thresholds, staleMinutes } = loadAccounts(dataDir);
+  const { accounts, thresholds, staleMinutes, probeModel } = loadAccounts(dataDir);
   const { tokens, usable } = credentials(accounts, { env, envFile, loginOrg });
   const strip = accounts.map((a) => a.tokenEnv).filter(Boolean);
   const staleRows = () =>
@@ -108,7 +108,7 @@ export function refreshStale({ dataDir, env = process.env, envFile = defaultEnvF
     // Read again under the lock: whoever held it may have measured already.
     for (const row of staleRows()) {
       const id = row.account.id;
-      const snap = probeFn({ env: sessionEnv({ base: env, account: row.account, token: tokens.get(id), proxyPort: null, strip }) });
+      const snap = probeFn({ env: sessionEnv({ base: env, account: row.account, token: tokens.get(id), proxyPort: null, strip }), model: probeModel });
       if (snap) {
         try {
           writeQuota(dataDir, snap, undefined, id);
