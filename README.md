@@ -647,6 +647,8 @@ Claude Code writes scratchpad work products (scripts, data files, images) under 
 
 kaprek sweeps every session's scratchpad into `<dataDir>/artifacts/<projectSlug>/<sessionId>/` in two ways: automatically (best-effort, small byte budget) when the Stop hook fires for that session, and fully (no budget beyond the caps below) whenever the search index is rebuilt (`POST /api/search/reindex`, including the button in `#/search`). A per-session `manifest.json` makes repeat sweeps idempotent — unchanged files are neither re-hashed nor re-copied. Two caps bound disk usage: a single file over 25 MB is skipped (recorded in the manifest as `too-large`), and once a session's preserved total crosses 100 MB (20 MB for the hook's own smaller sweep) further files are skipped as `session-budget`. A session's preserved artifacts, if any, show up under an "Artifacts" section on its thread view.
 
+A walk-through with made-up files: [Keeping Claude Code scratchpad files with kaprek](https://github.com/klausarent/kaprek/blob/main/docs/keeping-scratchpad-files.md).
+
 ## Plan windows and usage (`kaprek proxy`, `#/quota`)
 
 The **Kontingent** page (`#/quota`) shows where each subscription stands: the
