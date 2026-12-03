@@ -1,6 +1,6 @@
 # Keeping Claude Code scratchpad files with kaprek
 
-![Keeping scratchpad files auf dunkelgrauer Fläche links; rechts zwei Dateisymbole mit einem hellgrünen Pfeil für den Erhalt einer Kopie.](keeping-scratchpad-files-cover.jpg)
+![Headline "Keeping scratchpad files" on a dark background; on the right, two identical file icons on trays, joined by a green arrow pointing from left to right.](keeping-scratchpad-files-cover.jpg)
 
 You return to a terminal session. The transcript mentions a script in the scratchpad. Opening that file fails because its directory is gone. The conversation still describes work you can no longer inspect on disk.
 
