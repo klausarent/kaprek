@@ -70,6 +70,26 @@ test('--dir at the end of argv with no value throws', () => {
   expect(() => parseArgs(['--dir'])).toThrow(/--dir requires a path argument/);
 });
 
+test('--dir with an empty string value throws', () => {
+  expect(() => parseArgs(['--dir', ''])).toThrow(/--dir requires a path argument/);
+});
+
+test('--dir with a whitespace-only value throws', () => {
+  expect(() => parseArgs(['--dir', '   '])).toThrow(/--dir requires a path argument/);
+});
+
+test('--dir with a value starting with -- throws', () => {
+  expect(() => parseArgs(['--dir', '--no-open'])).toThrow(/--dir requires a path argument/);
+});
+
+test('--dir with ./--example stays valid', () => {
+  expect(parseArgs(['--dir', './--example']).dir).toBe('./--example');
+});
+
+test('--dir with a valid path stays byte-identical', () => {
+  expect(parseArgs(['--dir', 'C:\\some\\other\\path']).dir).toBe('C:\\some\\other\\path');
+});
+
 test('an unknown flag throws', () => {
   expect(() => parseArgs(['--bogus'])).toThrow(/Unknown argument: --bogus/);
 });
