@@ -42,7 +42,7 @@
     "prepublishOnly": "npm run build:web && npm test"
   },
   "devDependencies": {
-    "vitest": "^3.0.0"
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",
