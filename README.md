@@ -983,6 +983,7 @@ What is checked:
 2. triggers a search index rebuild through the existing reindex path — only at an equal or lower schema version, **never** a newer one.
 
 Hooks are not fixed by `--fix` in this version. Without `--fix`, `kaprek doctor` changes no files.
+The hooks check walked through with a made-up installation: [Checking a silent hook with kaprek doctor](https://github.com/klausarent/kaprek/blob/main/docs/kaprek-doctor-silent-hooks.md).
 
 **Which platforms are supported?**
 Windows, macOS, Linux. Requires Node.js ≥ 22 (the search index uses the built-in `node:sqlite`). Clipboard triggers are Windows-only; the trigger page says so on the trigger itself.
