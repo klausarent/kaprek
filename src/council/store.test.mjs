@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -64,6 +65,22 @@ describe('openConsultations', () => {
     const listed = store.list({ chatId: 'c1' });
     expect(listed.map((c) => c.question)).toEqual(['second', 'first']);
     expect(listed[0].id).toBe(third.id);
+  });
+
+  it('keeps newest first when two consultations share a millisecond', () => {
+    // Freeze the clock: both queue() calls land on the same startedAt, so
+    // the later queued event must still come out on top.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const store = openConsultations(dir);
+    queued(store, { question: 'first' });
+    queued(store, { question: 'second' });
+
+    expect(store.list().map((c) => c.question)).toEqual(['second', 'first']);
+
+    // A reopen replays the same log: same order, still newest first.
+    const reopened = openConsultations(dir);
+    expect(reopened.list().map((c) => c.question)).toEqual(['second', 'first']);
   });
 
   describe('single flight', () => {
