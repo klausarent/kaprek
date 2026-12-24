@@ -38,7 +38,11 @@ export function parseArgs(argv) {
       }
       case '--dir': {
         const raw = argv[i + 1];
-        if (raw === undefined) {
+        // A missing, empty, whitespace-only or flag-shaped value means the
+        // path argument was swallowed by another flag: fail with the same
+        // message instead of silently using the default directory. `--` at
+        // the start of a real path is rare, and `./--example` stays valid.
+        if (raw === undefined || raw.trim() === '' || raw.startsWith('--')) {
           throw new Error('--dir requires a path argument');
         }
         result.dir = raw;

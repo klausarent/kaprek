@@ -103,6 +103,13 @@ test('--help prints usage (including --no-redact) and exits 0', async () => {
   expect(stdout).toContain('--dir');
 });
 
+test('an invalid --dir value exits 1 and prints the parser error', async () => {
+  const child = runCli(['--dir', '--no-open']);
+  const { code, stderr } = await collectRun(child);
+  expect(code).toBe(1);
+  expect(stderr).toContain('--dir requires a path argument');
+});
+
 test('starts a real server against an empty --dir and serves /api/projects', async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-cli-test-'));
   const port = 20000 + Math.floor(Math.random() * 20000);
