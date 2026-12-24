@@ -14,6 +14,7 @@ describe('loadAccounts', () => {
     expect(loadAccounts(dir)).toEqual({
       thresholds: { fiveHour: 90, sevenDay: 95, full: 99 },
       staleMinutes: 30,
+      probeModel: 'haiku',
       accounts: [{ id: 'konto1', label: 'Konto 1', tokenEnv: null }],
       configured: false,
     });
@@ -46,6 +47,24 @@ describe('loadAccounts', () => {
   it('falls back to the default on broken JSON', () => {
     fs.writeFileSync(accountsPath(dir), '{');
     expect(loadAccounts(dir).configured).toBe(false);
+    expect(loadAccounts(dir).probeModel).toBe('haiku');
+  });
+
+  it('defaults probeModel to haiku when accounts.json has no probeModel field', () => {
+    fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null }] }));
+    expect(loadAccounts(dir).probeModel).toBe('haiku');
+  });
+
+  it('accepts a valid probeModel string', () => {
+    fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null }], probeModel: 'example-model' }));
+    expect(loadAccounts(dir).probeModel).toBe('example-model');
+  });
+
+  it('falls back to haiku for invalid probeModel values', () => {
+    for (const bad of ['a b', 'x"&calc', 42, '']) {
+      fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null }], probeModel: bad }));
+      expect(loadAccounts(dir).probeModel).toBe('haiku');
+    }
   });
 });
 

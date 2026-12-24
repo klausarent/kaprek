@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_PROBE_MODEL } from '../harness/probe-account.mjs';
 
 export const DEFAULT_THRESHOLDS = { fiveHour: 90, sevenDay: 95, full: 99 };
 // A reading older than this is re-measured by `kaprek accounts pick --probe`.
@@ -18,6 +19,11 @@ const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 const ORG_RE = /^[0-9a-f][0-9a-f-]{3,35}$/;
 // Windows device names: quota/<id>.json must be a creatable file.
 const RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+// Tight pattern: the value ends up as a CLI argument under cmd.exe on
+// Windows (useShell in probe-account.mjs). No spaces, no quotes, no shell
+// metacharacters; aliases, full model ids and context suffixes in brackets
+// are allowed.
+const PROBE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
 
 export function accountsPath(dataDir) {
   return path.join(dataDir, 'accounts.json');
@@ -31,8 +37,12 @@ function minutes(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 1440 ? value : fallback;
 }
 
+function probeModel(value) {
+  return typeof value === 'string' && PROBE_MODEL_RE.test(value) ? value : DEFAULT_PROBE_MODEL;
+}
+
 export function loadAccounts(dataDir) {
-  const fallback = { thresholds: { ...DEFAULT_THRESHOLDS }, staleMinutes: DEFAULT_STALE_MINUTES, accounts: [{ id: 'konto1', label: 'Konto 1', tokenEnv: null }], configured: false };
+  const fallback = { thresholds: { ...DEFAULT_THRESHOLDS }, staleMinutes: DEFAULT_STALE_MINUTES, probeModel: DEFAULT_PROBE_MODEL, accounts: [{ id: 'konto1', label: 'Konto 1', tokenEnv: null }], configured: false };
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(accountsPath(dataDir), 'utf8'));
@@ -62,6 +72,7 @@ export function loadAccounts(dataDir) {
       full: percent(t.full, DEFAULT_THRESHOLDS.full),
     },
     staleMinutes: minutes(raw?.staleMinutes, DEFAULT_STALE_MINUTES),
+    probeModel: probeModel(raw?.probeModel),
     accounts,
     configured: true,
   };

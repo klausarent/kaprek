@@ -737,11 +737,13 @@ The numbers come from answers: the proxy, the bridge watcher's run logs,
 and the windows each kaprek turn reports. Anything else on the same
 subscription (another machine, other agents) uses it unseen, so
 `kaprek accounts [pick] --probe` first re-measures every account whose
-reading is missing or older than `staleMinutes` (default 30): one haiku turn
-per account, no tools, no settings, no MCP, nothing persisted. A full
-account is rejected at no cost, one with room costs a few thousand haiku
-tokens and about three seconds. Accounts known to be full until a later
-reset are not probed.
+reading is missing or older than `staleMinutes` (default 30): one turn on
+the probe model per account, no tools, no settings, no MCP, nothing
+persisted. The probe model defaults to haiku; set `"probeModel"` in
+`accounts.json` to use another one (e.g. `"probeModel": "haiku"`). A full
+account is rejected at no cost, one with room costs a few thousand tokens
+and about three seconds. Accounts known to be full until a later reset are
+not probed.
 
 ## Starting and stopping
 
