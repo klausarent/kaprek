@@ -247,6 +247,9 @@ export function checkProxyRoute({ dataDir, settingsPath = path.join(claudeConfig
     if (!PROXY_HOSTS.has(url.hostname)) return check('proxy-route', 'ok', nothing, detail);
 
     const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+    if (url.protocol !== 'http:') {
+      return check('proxy-route', 'fail', `Claude Code is routed to ${shown}, but the kaprek proxy speaks plain http. Use http://${url.host}.`, detail);
+    }
     const pid = readPid(dataDir);
     if (!pid || !isAlive(pid.pid)) {
       return check('proxy-route', 'fail', `Claude Code is routed to ${shown} but the kaprek proxy is not running — Claude Code cannot reach Anthropic. Start it with \`kaprek proxy\`, or remove ANTHROPIC_BASE_URL.`, detail);

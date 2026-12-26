@@ -99,18 +99,17 @@ describe('resolveToken', () => {
 });
 
 describe('accounts bound to an organization', () => {
-  it('keeps an org prefix and ignores a malformed one', () => {
-    fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null, org: '1fc3f5a5' }, { id: 'konto2', tokenEnv: null, org: 'not hex!' }] }));
+  it('keeps an org prefix and drops an account whose org is malformed', () => {
+    fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null, org: '0a1b2c3d' }, { id: 'konto2', tokenEnv: null, org: 'not hex!' }] }));
     expect(loadAccounts(dir).accounts).toEqual([
-      { id: 'konto1', label: 'konto1', tokenEnv: null, org: '1fc3f5a5' },
-      { id: 'konto2', label: 'konto2', tokenEnv: null },
+      { id: 'konto1', label: 'konto1', tokenEnv: null, org: '0a1b2c3d' },
     ]);
   });
 
   it('a /login account bound to another organization is not usable on this machine', () => {
-    const opts = { env: {}, envFile: null, loginOrg: '7e8a128d-aaaa' };
-    expect(resolveCredential({ tokenEnv: null, org: '1fc3f5a5' }, opts)).toEqual({ usable: false, token: null, reason: 'other-login' });
-    expect(resolveCredential({ tokenEnv: null, org: '7e8a128d' }, opts)).toEqual({ usable: true, token: null, reason: null });
+    const opts = { env: {}, envFile: null, loginOrg: '9f8e7d6c-aaaa' };
+    expect(resolveCredential({ tokenEnv: null, org: '0a1b2c3d' }, opts)).toEqual({ usable: false, token: null, reason: 'other-login' });
+    expect(resolveCredential({ tokenEnv: null, org: '9f8e7d6c' }, opts)).toEqual({ usable: true, token: null, reason: null });
     expect(resolveCredential({ tokenEnv: null }, opts)).toEqual({ usable: true, token: null, reason: null });
     expect(resolveCredential({ tokenEnv: 'T' }, { ...opts, env: { T: 'x' } })).toEqual({ usable: true, token: 'x', reason: null });
     expect(resolveCredential({ tokenEnv: 'T' }, opts)).toEqual({ usable: false, token: null, reason: 'no-token' });
@@ -119,7 +118,7 @@ describe('accounts bound to an organization', () => {
 
 describe('council fixes: config edge cases', () => {
   it('an org-bound /login account is not usable when the login org cannot be read', () => {
-    expect(resolveCredential({ tokenEnv: null, org: '1fc3f5a5' }, { env: {}, envFile: null, loginOrg: null })).toEqual({ usable: false, token: null, reason: 'other-login' });
+    expect(resolveCredential({ tokenEnv: null, org: '0a1b2c3d' }, { env: {}, envFile: null, loginOrg: null })).toEqual({ usable: false, token: null, reason: 'other-login' });
   });
   it('strips a UTF-8 BOM from .env', () => {
     expect(parseEnvFile('﻿CLAUDE_TOKEN_KONTO2=abc\n')).toEqual({ CLAUDE_TOKEN_KONTO2: 'abc' });
@@ -131,12 +130,12 @@ describe('council fixes: config edge cases', () => {
 });
 
 describe('an account with both org and token', () => {
-  const acc = { tokenEnv: 'CLAUDE_TOKEN_KONTO1', org: '1fc3f5a5' };
+  const acc = { tokenEnv: 'CLAUDE_TOKEN_KONTO1', org: '0a1b2c3d' };
   it('uses the /login where its organization is logged in, even without the token', () => {
-    expect(resolveCredential(acc, { env: {}, envFile: null, loginOrg: '1fc3f5a5-xxxx' })).toEqual({ usable: true, token: null, reason: null });
+    expect(resolveCredential(acc, { env: {}, envFile: null, loginOrg: '0a1b2c3d-xxxx' })).toEqual({ usable: true, token: null, reason: null });
   });
   it('uses the token on a machine logged in to another account', () => {
-    expect(resolveCredential(acc, { env: { CLAUDE_TOKEN_KONTO1: 't1' }, envFile: null, loginOrg: '7e8a128d-xxxx' })).toEqual({ usable: true, token: 't1', reason: null });
-    expect(resolveCredential(acc, { env: {}, envFile: null, loginOrg: '7e8a128d-xxxx' })).toEqual({ usable: false, token: null, reason: 'no-token' });
+    expect(resolveCredential(acc, { env: { CLAUDE_TOKEN_KONTO1: 't1' }, envFile: null, loginOrg: '9f8e7d6c-xxxx' })).toEqual({ usable: true, token: 't1', reason: null });
+    expect(resolveCredential(acc, { env: {}, envFile: null, loginOrg: '9f8e7d6c-xxxx' })).toEqual({ usable: false, token: null, reason: 'no-token' });
   });
 });

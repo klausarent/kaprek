@@ -4,9 +4,8 @@
 //
 // The pick and the environment come from chooseSession (src/accounts/session.mjs):
 // CLAUDE_CODE_OAUTH_TOKEN for a token account, the /login for the login
-// account. If kaprek cannot pick (every account full, broken accounts.json),
-// the command still starts on the inherited environment, i.e. the /login:
-// a run on a full account fails in seconds, a run that never starts is lost.
+// account. If kaprek cannot pick, it refuses to start: inherited credentials
+// must never turn a failed selection into a different account.
 //
 // stdin and stdout are relayed byte for byte (they carry the ACP JSON-RPC
 // stream); stderr is inherited, and kaprek's own notes go there. While
@@ -19,7 +18,8 @@
 //                                      retry) picks another account;
 //                                      category 'access' → filed auth-error.
 import { spawn as nodeSpawn } from 'node:child_process';
-import { chooseSession } from '../accounts/session.mjs';
+import { StringDecoder } from 'node:string_decoder';
+import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
 import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
 import { snapshotFromRateLimit } from './probe-account.mjs';
@@ -133,11 +133,11 @@ function pct(v) {
   return v === null || v === undefined ? '–' : `${v} %`;
 }
 
-function choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now, log }) {
+function choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now, log, sessionId }) {
   try {
-    return chooseSession({ dataDir, env, envFile, now, loginOrg, probe, ...(probeFn ? { probeFn } : {}) });
+    return chooseSession({ dataDir, env, envFile, now, loginOrg, probe, sessionId, ...(probeFn ? { probeFn } : {}) });
   } catch (err) {
-    log(`kaprek: Kontowahl gescheitert (${err.message}), Start mit dem /login`);
+    log(`kaprek: Kontowahl gescheitert (${err.message}), Start verweigert`);
     return null;
   }
 }
@@ -158,22 +158,92 @@ export async function execWithAccount(command, args, {
   alive = isAlive,
   parentCheckMs = PARENT_CHECK_MS,
 } = {}) {
-  const session = choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now: now(), log });
+  // Opaque shell programs cannot be checked for a continuation safely.
+  const executable = command.split(/[\\/]/).at(-1).replace(/\.exe$/i, '').toLowerCase();
+  const shellShim = /\.(cmd|bat)$/i.test(command);
+  if (['cmd', 'powershell', 'pwsh', 'sh', 'bash', 'dash', 'zsh', 'fish', 'wsl'].includes(executable) ||
+      (executable === 'node' && args.some((a) => /^-[^-]*[ep]/.test(a) || /^--(?:eval|print|import|require|loader|experimental-loader)(=|$)/.test(a))) ||
+      args.some((a) => /(?:^|\s)(?:--resume|--continue|--session-id|--fork-session|-[rc])\s/.test(a)) ||
+      (shellShim && args.some((a) => /[&|<>^%!\r\n]/.test(a)))) {
+    log('kaprek: undurchsichtiger Shell-Aufruf verweigert; Agent direkt mit getrennten Argumenten starten');
+    return 5;
+  }
+  // Inspect explicit flags even when a node launcher precedes them.
+  const values = (names) => args.flatMap((arg, i) => names.includes(arg.split('=')[0]) ? [arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1]] : []);
+  const resumes = values(['--resume', '-r']);
+  const ids = values(['--session-id']);
+  if (args.some((a) => /^-[rc].+/.test(a) || ['--continue', '-c', '--fork-session'].includes(a.split('=')[0])) ||
+      resumes.length > 1 || ids.length > 1 || (resumes.length && ids.length) ||
+      [...resumes, ...ids].some((id) => !id || id.startsWith('-'))) {
+    log('kaprek: Fortsetzung ohne eindeutige Konto-Zuordnung verweigert');
+    return 5;
+  }
+  const session = choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now: now(), log, sessionId: resumes[0] });
   const pick = session?.pick;
   const accountId = session?.env ? pick.account.id : null;
   if (accountId) {
     const load = pick.load ?? {};
     log(`kaprek: ${pick.account.id} (${pick.account.label}) · 5h ${pct(load.fiveHour)} · 7d ${pct(load.sevenDay)}${pick.overThreshold ? ' · über der Schwelle, alle anderen voller' : ''}${session.probed?.length ? ` · gemessen: ${session.probed.map((p) => `${p.id} ${p.result}`).join(', ')}` : ''}`);
   } else if (session) {
-    log(pick?.exhausted ? `kaprek: alle Konten voll (frühestens frei ${pick.retryAt ?? 'unbekannt'}), Start mit dem /login` : 'kaprek: kein Konto nutzbar, Start mit dem /login');
+    log(pick?.exhausted ? `kaprek: alle Konten voll (frühestens frei ${pick.retryAt ?? 'unbekannt'}), Start verweigert` : 'kaprek: kein Konto nutzbar, Start verweigert');
   }
-  const childEnv = session?.env ?? env;
+  if (!session?.env) return pick?.exhausted ? 4 : 5;
+  try {
+    if (ids[0]) bindSessionAccount(dataDir, ids[0], accountId, session.identity);
+  } catch (err) {
+    log(`kaprek: Session-Zuordnung gescheitert (${err.message}), Start verweigert`);
+    return 5;
+  }
+  const childEnv = session.env;
   const recorder = accountId ? quotaRecorder({ dataDir, accountId, now }) : null;
 
   return await new Promise((resolve) => {
     let child;
     let settled = false;
     let timer = null;
+    let refused = false;
+    const newRequests = new Set();
+    const decoder = new StringDecoder('utf8');
+    let input = '';
+    const refuse = (err) => {
+      refused = true;
+      log(`kaprek: Session-Zuordnung gescheitert (${err.message}), Fortsetzung verweigert`);
+      forward('SIGTERM');
+      done(5);
+    };
+    const relayInput = (line) => {
+      if (settled) return;
+      try {
+        let msg;
+        try { msg = JSON.parse(line); } catch { /* Non-ACP command input. */ }
+        if (msg?.method?.startsWith('session/')) {
+          if (msg.method === 'session/new') {
+            if (session.identity?.kind === 'login' && !session.identity.org) throw new Error('Claude login identity unknown');
+            newRequests.add(msg.id);
+          } else {
+            const sessionId = msg.params?.sessionId;
+            if (typeof sessionId !== 'string' || !sessionId) throw new Error('Claude session ID missing');
+            // No fresh account selection for a load. The child cannot change
+            // credentials; a session belonging to another account is refused.
+            const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
+            if (!bound.env || bound.pick.account.id !== accountId) throw new Error('Claude session account unavailable or different');
+          }
+        }
+        if (!child.stdin.write(line)) stdin.pause?.();
+      } catch (err) {
+        refuse(err);
+      }
+    };
+    const onInput = (chunk) => {
+      input += decoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      let end;
+      while (!settled && (end = input.indexOf('\n')) >= 0) {
+        const line = input.slice(0, end + 1);
+        input = input.slice(end + 1);
+        relayInput(line);
+      }
+      if (input.length > 8 * 1024 * 1024) refuse(new Error('ACP input line too large'));
+    };
     const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'];
     const forward = (sig) => {
       try {
@@ -184,6 +254,8 @@ export async function execWithAccount(command, args, {
     };
     const onEnd = () => {
       try {
+        input += decoder.end();
+        if (input) relayInput(input);
         child?.stdin?.end();
       } catch {
         // already closed
@@ -195,7 +267,7 @@ export async function execWithAccount(command, args, {
       if (timer) clearInterval(timer);
       for (const s of signals) process.off(s, forward);
       stdin.off?.('end', onEnd);
-      if (child?.stdin) stdin.unpipe?.(child.stdin);
+      stdin.off?.('data', onInput);
       stdin.pause?.();
       // process.stdin as a pipe would keep the event loop (and this process) alive.
       stdin.unref?.();
@@ -216,25 +288,52 @@ export async function execWithAccount(command, args, {
       done(1);
     });
     // 'close', not 'exit': only then has the last stdout chunk been relayed.
-    child.on('close', (code, signal) => done(code ?? (signal ? 1 : 0)));
+    child.on('close', (code, signal) => done(refused ? 5 : code ?? (signal ? 1 : 0)));
 
     child.stdin?.on('error', () => {});
     // Our reader is gone: the agent has nobody left to talk to.
     stdout.on?.('error', () => forward('SIGTERM'));
-    stdin.pipe(child.stdin);
+    child.stdin?.on('drain', () => { if (!settled) stdin.resume?.(); });
+    stdin.on('data', onInput);
     stdin.on('end', onEnd);
 
     let rest = '';
+    const outputDecoder = new StringDecoder('utf8');
+    const inspectOutput = (line) => {
+      if (settled) return;
+      try {
+        let msg;
+        try { msg = JSON.parse(line); } catch { /* Non-ACP output. */ }
+        if (msg && newRequests.has(msg.id) && !msg.method) {
+          newRequests.delete(msg.id);
+          if (!msg.error) {
+            if (typeof msg.result?.sessionId !== 'string' || !msg.result.sessionId) throw new Error('ACP new session ID missing');
+            bindSessionAccount(dataDir, msg.result.sessionId, accountId, session.identity);
+          }
+        }
+        for (const e of scanLine(line)) recorder?.event(e);
+      } catch (err) { refuse(err); }
+    };
+    const onDrain = () => { if (!settled) child.stdout.resume(); };
+    stdout.on?.('drain', onDrain);
     child.stdout.on('data', (chunk) => {
-      if (!recorder) return;
-      const text = rest + chunk.toString('utf8');
-      const lines = text.split('\n');
-      rest = lines.pop() ?? '';
-      // A line that never ends (one huge tool result) is not worth holding on to.
-      if (rest.length > 8 * 1024 * 1024) rest = '';
-      for (const line of lines) for (const e of scanLine(line)) recorder.event(e);
+      rest += outputDecoder.write(chunk);
+      let end;
+      while (!settled && (end = rest.indexOf('\n')) >= 0) {
+        const line = rest.slice(0, end + 1);
+        rest = rest.slice(end + 1);
+        inspectOutput(line);
+      }
+      if (rest.length > 8 * 1024 * 1024) refuse(new Error('ACP output line too large'));
+      // Inspect a completed ACP response before forwarding its final bytes,
+      // while keeping partial output (terminal prompts included) immediate.
+      if (!settled && !stdout.write(chunk)) child.stdout.pause();
     });
-    child.stdout.pipe(stdout, { end: false });
+    child.stdout.on('end', () => {
+      rest += outputDecoder.end();
+      if (rest) inspectOutput(rest);
+      stdout.off?.('drain', onDrain);
+    });
 
     // Whoever started us died without ending stdin (a hard kill on Windows does
     // not reach grandchildren): take the agent down with us.

@@ -55,12 +55,17 @@ export function loadAccounts(dataDir) {
     if (!a || typeof a.id !== 'string' || !ID_RE.test(a.id) || RESERVED_RE.test(a.id) || seen.has(a.id)) continue;
     const tokenEnv = a.tokenEnv === null || a.tokenEnv === undefined ? null : a.tokenEnv;
     if (tokenEnv !== null && (typeof tokenEnv !== 'string' || !ENV_NAME_RE.test(tokenEnv))) continue;
-    seen.add(a.id);
     const entry = { id: a.id, label: typeof a.label === 'string' && a.label.trim() ? a.label.trim() : a.id, tokenEnv };
     // org: the organization id (or a prefix of it) this account is. Needed for
     // /login accounts when the data dir is shared between machines that are
     // logged in to different accounts.
-    if (typeof a.org === 'string' && ORG_RE.test(a.org.toLowerCase())) entry.org = a.org.toLowerCase();
+    // A configured but malformed org drops the account: silently unbinding it
+    // would let it run under whatever login the machine has.
+    if (a.org !== null && a.org !== undefined) {
+      if (typeof a.org !== 'string' || !ORG_RE.test(a.org.toLowerCase())) continue;
+      entry.org = a.org.toLowerCase();
+    }
+    seen.add(a.id);
     accounts.push(entry);
   }
   if (accounts.length === 0) return fallback;

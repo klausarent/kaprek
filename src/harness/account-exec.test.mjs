@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { scanLine, quotaRecorder, execWithAccount } from './account-exec.mjs';
 import { accountsPath } from '../accounts/config.mjs';
+import { bindSessionAccount, sessionAccount } from '../accounts/session.mjs';
 import { writeQuota, readQuotas } from '../proxy/store.mjs';
 
 // claude-agent-acp's wire shapes (acp-agent.js 0.73, session-failure-extension.js)
@@ -114,14 +115,69 @@ describe('kaprek accounts exec', () => {
     writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 95, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
     writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 20, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto2');
     logs = [];
+    spawned = undefined;
     stdin = new PassThrough();
     stdout = new PassThrough();
     out = '';
     stdout.on('data', (c) => (out += c));
   });
-  const env = { PATH: 'p', CLAUDE_TOKEN_KONTO1: 'tok1', CLAUDE_TOKEN_KONTO2: 'tok2', ANTHROPIC_API_KEY: 'key' };
+  const env = { PATH: 'p', CLAUDE_TOKEN_KONTO1: 'tok1', CLAUDE_TOKEN_KONTO2: 'tok2', ANTHROPIC_API_KEY: 'key', ANTHROPIC_AUTH_TOKEN: 'auth', CLAUDE_CODE_OAUTH_TOKEN: 'inherited' };
   const run = (script, extra = {}) =>
     execWithAccount('node', ['agent.js', '--x'], { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn(script), stdin, stdout, log, parentPid: null, ...extra });
+
+  it.each([['--resume', 'unknown'], ['--continue'], ['-r'], ['--fork-session']])('refuses unsafe CLI continuation %j before spawning', async (...args) => {
+    const code = await execWithAccount('claude', args, { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null });
+    expect(code).toBe(5);
+    expect(spawned).toBeUndefined();
+  });
+
+  it('uses the saved account for a CLI resume even when another account has more room', async () => {
+    bindSessionAccount(dataDir, 'demo-existing', 'konto1');
+    expect(await execWithAccount('claude', ['--resume=demo-existing'], { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null })).toBe(0);
+    expect(spawned.opts.env.KAPREK_ACCOUNT).toBe('konto1');
+  });
+
+  it('refuses opaque shell commands before they can bypass resume parsing', async () => {
+    expect(await execWithAccount('powershell.exe', ['-Command', 'claude --resume unknown'], { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null })).toBe(5);
+    expect(spawned).toBeUndefined();
+  });
+
+  it.each(['-pe', '-ep', '-eprocess.exit()', '--eval=process.exit()', '--import'])('refuses opaque Node evaluation %s', async (flag) => {
+    expect(await execWithAccount('node', [flag, 'demo-code'], { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null })).toBe(5);
+    expect(spawned).toBeUndefined();
+  });
+
+  it('relays a prompt without a newline immediately', async () => {
+    let immediate;
+    await run((child) => {
+      child.stdout.write('Prompt: ');
+      immediate = out;
+      finish(child);
+    });
+    expect(immediate).toBe('Prompt: ');
+  });
+
+  it.each(['unknown', 'other-account'])('blocks ACP load of %s before it reaches the child', async (id) => {
+    if (id === 'other-account') bindSessionAccount(dataDir, id, 'konto1');
+    const code = await run(() => {
+      const line = JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'session/load', params: { sessionId: id } }) + '\n';
+      stdin.write(line.slice(0, 20));
+      stdin.write(line.slice(20));
+    });
+    expect(code).toBe(5);
+    expect(spawned.input).toBe('');
+  });
+
+  it('persists the account from an ACP new response before allowing its load', async () => {
+    await run((child) => {
+      stdin.write('{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}\n');
+      child.stdout.write('{"jsonrpc":"2.0","id":2,"result":{"sessionId":"demo-acp"}}\n');
+      stdin.write('{"jsonrpc":"2.0","id":3,"method":"session/load","params":{"sessionId":"demo-acp"}}\n');
+      finish(child);
+    });
+    expect(sessionAccount(dataDir, 'demo-acp')).toBe('konto2');
+    expect(spawned.input).toContain('session/load');
+  });
 
   it('starts the command on the emptiest account, relays stdio unchanged and passes the exit code through', async () => {
     const code = await run((child) => {
@@ -172,22 +228,31 @@ describe('kaprek accounts exec', () => {
     expect(next).toBe('konto1');
   });
 
-  it('every account full: starts anyway on the inherited environment (the /login)', async () => {
+  it('every account full: refuses to start, so no inherited credentials reach a child', async () => {
     writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
     writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto2');
     const code = await run((child) => finish(child, 0));
-    expect(code).toBe(0);
-    expect(spawned.opts.env).toBe(env);
+    expect(code).toBe(4);
+    expect(spawned).toBeUndefined();
     expect(logs.join('\n')).toMatch(/alle Konten voll/);
   });
 
-  it('a broken accounts.json does not stop the agent either', async () => {
-    fs.writeFileSync(accountsPath(dataDir), '{kaputt');
-    const code = await run((child) => finish(child, 0));
-    expect(code).toBe(0);
-    // kaprek falls back to the plain /login account
-    expect(spawned.opts.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-    expect(spawned.opts.env.PATH).toBe('p');
+  it('missing credentials: refuses to start without forwarding API keys or foreign tokens', async () => {
+    const code = await run((child) => finish(child), { env: { ANTHROPIC_API_KEY: 'key', ANTHROPIC_AUTH_TOKEN: 'auth', CLAUDE_CODE_OAUTH_TOKEN: 'inherited', FOREIGN_TOKEN: 'other' } });
+    expect(code).toBe(5);
+    expect(spawned).toBeUndefined();
+  });
+
+  it('a failed account choice does not spawn a child with the parent environment', async () => {
+    const code = await run((child) => finish(child), { env: new Proxy({}, { get() { throw new Error('synthetic failure'); } }) });
+    expect(code).toBe(5);
+    expect(spawned).toBeUndefined();
+  });
+
+  it('broken configuration refuses to start', async () => {
+    fs.writeFileSync(accountsPath(dataDir), '{broken');
+    expect(await run((child) => finish(child))).toBe(5);
+    expect(spawned).toBeUndefined();
   });
 
   it('closes the agent\'s stdin when ours ends', async () => {

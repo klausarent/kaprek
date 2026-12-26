@@ -117,6 +117,23 @@ describe('proxy server', () => {
     expect(readRequests(dataDir)[0]).toMatchObject({ status: 502, error: expect.any(String) });
   });
 
+  it('answers a retryable 502 instead of crashing when the upstream request throws synchronously', async () => {
+    proxy = createProxyServer({
+      dataDir,
+      requestUpstream: () => {
+        throw Object.assign(new TypeError('Invalid character in header content'), { code: 'ERR_INVALID_CHAR' });
+      },
+    });
+    proxyPort = await listen(proxy);
+    const r = await call('/v1/messages');
+    expect(r.status).toBe(502);
+    expect(r.headers['x-should-retry']).toBe('true');
+    expect(JSON.parse(r.text)).toMatchObject({ type: 'error', error: { type: 'api_error' } });
+    expect(readRequests(dataDir)[0]).toMatchObject({ status: 502, error: 'ERR_INVALID_CHAR' });
+    // The proxy is still up for the next request.
+    expect((await call('/v1/messages')).status).toBe(502);
+  });
+
   it('aborts the upstream request when the client goes away mid-stream', async () => {
     let upstreamClosed;
     const closed = new Promise((r) => (upstreamClosed = r));

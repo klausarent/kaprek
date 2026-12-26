@@ -12,9 +12,7 @@
 // unless accounts.json sets probeModel), no tools, no settings files (so no
 // hooks), no MCP servers, nothing persisted, from an empty directory. Claude Code reports the windows as a rate_limit_event
 // before the answer. A full account is rejected at no cost; one with room
-// costs about 11k haiku cache tokens and three seconds. /api/oauth/usage
-// would be free, but a `claude setup-token` token lacks its user:profile
-// scope (403, tried 24.10.2026).
+// costs about 11k haiku cache tokens and three seconds.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -51,8 +49,9 @@ export function snapshotFromRateLimit(info, { seenAt = new Date().toISOString(),
   return { seenAt, status: typeof info.status === 'string' ? info.status : null, windows, ...(source ? { source } : {}) };
 }
 
+/** A fresh, private directory per probe: a fixed shared one could carry another user's project settings. */
 export function probeDir() {
-  return path.join(os.tmpdir(), 'kaprek-probe');
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-probe-'));
 }
 
 /**
@@ -60,13 +59,23 @@ export function probeDir() {
  * sessionEnv). Returns a snapshot, an auth-error snapshot, or null when the
  * probe said nothing usable (network down, CLI missing).
  */
-export function probeAccount({ env, cwd = probeDir(), spawnFn = spawnSync, timeoutMs = 60_000, now = Date.now, model = DEFAULT_PROBE_MODEL } = {}) {
+export function probeAccount({ env, cwd, spawnFn = spawnSync, timeoutMs = 60_000, now = Date.now, model = DEFAULT_PROBE_MODEL } = {}) {
   const { command, useShell } = resolveCli(env);
+  const own = cwd === undefined;
   try {
-    fs.mkdirSync(cwd, { recursive: true });
+    if (own) cwd = probeDir();
+    else fs.mkdirSync(cwd, { recursive: true });
   } catch {
     return null;
   }
+  try {
+    return probeIn({ env, cwd, spawnFn, timeoutMs, now, command, useShell, model });
+  } finally {
+    if (own) fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+function probeIn({ env, cwd, spawnFn, timeoutMs, now, command, useShell, model }) {
   // `--tools ""` turns every tool off; through cmd.exe the empty argument
   // has to be spelled out or it vanishes.
   const args = ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--max-turns', '1', '--setting-sources', 'project', '--strict-mcp-config', '--tools', useShell ? '""' : '', '--no-session-persistence', '--disable-slash-commands'];
