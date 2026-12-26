@@ -10,7 +10,7 @@ function defaultDir() {
 }
 
 /**
- * Parses CLI flags into { port, dir, redact, open, help }.
+ * Parses CLI flags into { port, dir, redact, open, lan, help, version }.
  * Throws an Error (with a caller-facing message) on invalid input.
  */
 export function parseArgs(argv) {
@@ -21,6 +21,7 @@ export function parseArgs(argv) {
     open: true,
     lan: false,
     help: false,
+    version: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -64,6 +65,10 @@ export function parseArgs(argv) {
       case '--help':
       case '-h':
         result.help = true;
+        break;
+      case '--version':
+      case '-v':
+        result.version = true;
         break;
       default:
         throw new Error(`Unknown argument: ${arg}`);

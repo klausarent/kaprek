@@ -87,6 +87,7 @@ to a file format extends them.
 | `--no-redact` | off | Disable secret redaction in session digests. |
 | `--no-open` | off | Don't open the default browser automatically. |
 | `-h, --help` | — | Show usage and exit. |
+| `-v, --version` | — | Print the version and exit. |
 
 ## Features
 

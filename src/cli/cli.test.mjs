@@ -110,6 +110,16 @@ test('an invalid --dir value exits 1 and prints the parser error', async () => {
   expect(stderr).toContain('--dir requires a path argument');
 });
 
+test('--version and -v print the installed version from package.json and exit 0', async () => {
+  const { version } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
+  for (const flag of ['--version', '-v']) {
+    const { code, stdout } = await collectRun(runCli([flag]));
+    expect(code).toBe(0);
+    // Exactly the version: no scan line, no server start.
+    expect(stdout.trim()).toBe(version);
+  }
+});
+
 test('starts a real server against an empty --dir and serves /api/projects', async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-cli-test-'));
   const port = 20000 + Math.floor(Math.random() * 20000);

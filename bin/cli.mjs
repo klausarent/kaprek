@@ -77,6 +77,7 @@ Options:
                 code for answering approvals from a phone. Off by default;
                 the instance token stays required either way.
   -h, --help    Show this help message
+  -v, --version Print the version and exit
 
 Stop:
   stop           Stop the kaprek server running for this data directory, if any
@@ -457,6 +458,11 @@ async function main() {
   if (opts.help) {
     console.log(USAGE);
     process.exitCode = 0;
+    return;
+  }
+
+  if (opts.version) {
+    console.log(installedVersion());
     return;
   }
 

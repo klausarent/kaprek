@@ -11,6 +11,7 @@ test('defaults: no flags yields port 4900, ~/.claude/projects, redact+open true,
   expect(opts.redact).toBe(true);
   expect(opts.open).toBe(true);
   expect(opts.help).toBe(false);
+  expect(opts.version).toBe(false);
 });
 
 test('--port overrides the default port', () => {
@@ -36,6 +37,11 @@ test('--no-open disables auto-opening the browser', () => {
 test('--help and -h both set help to true', () => {
   expect(parseArgs(['--help']).help).toBe(true);
   expect(parseArgs(['-h']).help).toBe(true);
+});
+
+test('--version and -v both set version to true', () => {
+  expect(parseArgs(['--version']).version).toBe(true);
+  expect(parseArgs(['-v']).version).toBe(true);
 });
 
 test('flags can be combined in any order', () => {
