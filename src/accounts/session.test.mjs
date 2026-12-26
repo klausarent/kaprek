@@ -2,11 +2,16 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sessionEnv, chooseSession, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
+import { sessionEnv, chooseSession, bindSessionAccount, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
 import { accountsPath } from './config.mjs';
 import { writeQuota, writePid, proxyDir } from '../proxy/store.mjs';
 
 describe('sessionEnv', () => {
+  it.each([null, 'chosen'])('removes every Windows credential spelling before setting %s', (token) => {
+    const env = sessionEnv({ base: { anthropic_api_key: 'foreign', Anthropic_Auth_Token: 'foreign', claude_code_oauth_token: 'foreign', CLAUDE_CODE_OAUTH_TOKEN: 'foreign', other_token: 'foreign', PATH: 'p' }, account: { id: 'demo' }, token, strip: ['OTHER_TOKEN'], platform: 'win32' });
+    expect(Object.keys(env).filter((k) => /^(anthropic_api_key|anthropic_auth_token|other_token|claude_code_oauth_token)$/i.test(k))).toEqual(token ? ['CLAUDE_CODE_OAUTH_TOKEN'] : []);
+    expect(env.PATH).toBe('p');
+  });
   it('a token account gets the token, the tag and the proxy', () => {
     const env = sessionEnv({ base: { PATH: 'p' }, account: { id: 'konto2' }, token: 'tok', proxyPort: 4911 });
     expect(env).toMatchObject({ PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: 'tok', ANTHROPIC_CUSTOM_HEADERS: 'x-kaprek-account: konto2', ANTHROPIC_BASE_URL: 'http://127.0.0.1:4911', KAPREK_ACCOUNT: 'konto2' });
@@ -37,6 +42,19 @@ describe('chooseSession', () => {
       accountsPath(dataDir),
       JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null }, { id: 'konto2', tokenEnv: 'CLAUDE_TOKEN_KONTO2' }, { id: 'konto3', tokenEnv: 'CLAUDE_TOKEN_KONTO3' }] }),
     );
+  });
+
+  it('pins the full login organization and refuses changed, missing or legacy identities', () => {
+    const options = { dataDir, env: {}, envFile: null, loginOrg: 'demo-org-a' };
+    const first = chooseSession(options);
+    bindSessionAccount(dataDir, 'demo-session', first.pick.account.id, first.identity);
+    expect(chooseSession({ ...options, sessionId: 'demo-session' }).pick.account.id).toBe('konto1');
+    expect(() => chooseSession({ ...options, sessionId: 'demo-session', loginOrg: 'demo-org-b' })).toThrow(/identity/i);
+    expect(() => chooseSession({ ...options, sessionId: 'demo-session', loginOrg: null })).toThrow(/identity/i);
+    bindSessionAccount(dataDir, 'legacy', 'konto1');
+    expect(() => chooseSession({ ...options, sessionId: 'legacy' })).toThrow(/identity/i);
+    const unknown = chooseSession({ ...options, loginOrg: null });
+    expect(() => bindSessionAccount(dataDir, 'unknown', 'konto1', unknown.identity)).toThrow(/identity/i);
   });
 
   it('picks the emptiest usable account and builds its env; accounts without token are skipped', () => {
@@ -117,6 +135,24 @@ describe('council fixes: foreign credentials', () => {
     expect(env.CLAUDE_TOKEN_KONTO3).toBeUndefined();
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
     expect(env.PATH).toBe('p');
+  });
+
+  it('a dropped account (malformed org) still has its token variable stripped from every child env', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-session-'));
+    fs.writeFileSync(
+      accountsPath(dataDir),
+      JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: 'CLAUDE_TOKEN_KONTO1' }, { id: 'konto2', org: 'not hex!', tokenEnv: 'CLAUDE_TOKEN_KONTO2' }] }),
+    );
+    const env = { CLAUDE_TOKEN_KONTO1: 'tok' + '1', CLAUDE_TOKEN_KONTO2: 'tok' + '2', PATH: 'p' };
+    const s = chooseSession({ dataDir, env, envFile: null });
+    expect(s.pick.account.id).toBe('konto1');
+    expect(s.env.CLAUDE_TOKEN_KONTO2).toBeUndefined();
+    expect(s.env.CLAUDE_TOKEN_KONTO1).toBeUndefined();
+    expect(s.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok1');
+    const probedEnvs = [];
+    refreshStale({ dataDir, env, envFile: null, probeFn: ({ env: e }) => (probedEnvs.push(e), null), lock: () => () => {} });
+    expect(probedEnvs).toHaveLength(1);
+    expect(probedEnvs[0].CLAUDE_TOKEN_KONTO2).toBeUndefined();
   });
 });
 

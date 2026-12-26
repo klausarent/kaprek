@@ -101,8 +101,11 @@ function writeSafeZcodeConfig(dir) {
 
 /** The options every "this should just succeed" test needs beyond cwd/prompt/logDir/spawnFn: a fake CLI path, the post-turn audit skipped (it has its own dedicated tests below), and a config.json that passes the pre-flight. */
 function happyOptions(dir, envExtra = {}) {
+  // A machine with ZCode installed has ZCODE_BUILTIN_PROVIDER_CONFIG_FILE set; it
+  // would hide the injection these tests check.
+  const { ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: _, ...base } = process.env;
   return {
-    env: { ...process.env, KAPREK_ZCODE_PATH: path.join(dir, 'zcode.cjs'), [GLM_TOOL_AUDIT_SKIP_ENV]: '1', ...envExtra },
+    env: { ...base, KAPREK_ZCODE_PATH: path.join(dir, 'zcode.cjs'), [GLM_TOOL_AUDIT_SKIP_ENV]: '1', ...envExtra },
     zcodeConfigPath: writeSafeZcodeConfig(dir),
   };
 }

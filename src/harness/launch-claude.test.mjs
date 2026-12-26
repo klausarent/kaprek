@@ -27,9 +27,9 @@ beforeEach(() => {
 describe('kaprek claude', () => {
   it('starts claude with the chosen account, its args and the inherited terminal', async () => {
     writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 92, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
-    const code = await launchClaude(['--resume', 'abc'], { dataDir, env: { PATH: '', CLAUDE_TOKEN_KONTO2: 'tok2' }, envFile: null, spawnFn: fakeSpawn(0), log });
+    const code = await launchClaude(['--session-id', '11111111-1111-4111-8111-111111111111'], { dataDir, loginOrg: 'demo-org-a', env: { PATH: '', CLAUDE_TOKEN_KONTO2: 'tok2' }, envFile: null, spawnFn: fakeSpawn(0), log });
     expect(code).toBe(0);
-    expect(spawned.args).toEqual(['--resume', 'abc']);
+    expect(spawned.args).toEqual(['--session-id', '11111111-1111-4111-8111-111111111111']);
     expect(spawned.opts.stdio).toBe('inherit');
     expect(spawned.opts.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'tok2', KAPREK_ACCOUNT: 'konto2' });
     expect(logs.join('\n')).toMatch(/konto2/);
@@ -37,14 +37,53 @@ describe('kaprek claude', () => {
   });
 
   it('passes the exit code of claude through', async () => {
-    expect(await launchClaude([], { dataDir, env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(3), log })).toBe(3);
+    expect(await launchClaude([], { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(3), log })).toBe(3);
   });
 
   it('does not start when every account is full, and says until when', async () => {
     writeQuota(dataDir, { seenAt: 'x', windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
-    const code = await launchClaude([], { dataDir, env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(0), log });
+    const code = await launchClaude([], { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(0), log });
     expect(code).toBe(4);
     expect(spawned).toBeNull();
     expect(logs.join('\n')).toMatch(/2999-01-01/);
   });
+});
+
+it.each([['--resume', 'unknown'], ['--resume'], ['-r'], ['--continue'], ['-c'], ['-runknown'], ['-cunknown'], ['-pc'], ['-pr', 'unknown'], ['-prunknown']])('refuses an unbound or ambiguous continuation: %j', async (...args) => {
+  const code = await launchClaude(args, { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(), log });
+  expect(code).toBe(5);
+  expect(spawned).toBeNull();
+});
+
+it('resumes a known session on its original account after quotas change', async () => {
+  const id = '22222222-2222-4222-8222-222222222222';
+  const opts = { dataDir, loginOrg: 'demo-org-a', env: { PATH: '', CLAUDE_TOKEN_KONTO2: 'tok2' }, envFile: null, spawnFn: fakeSpawn(), log };
+  await launchClaude(['--session-id', id], opts);
+  expect(spawned.opts.env.KAPREK_ACCOUNT).toBe('konto1');
+  writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 90, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
+  await launchClaude(['--resume', id], opts);
+  expect(spawned.opts.env.KAPREK_ACCOUNT).toBe('konto1');
+  writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
+  spawned = null;
+  expect(await launchClaude(['--resume', id], opts)).toBe(4);
+  expect(spawned).toBeNull();
+});
+
+it('assigns a session ID before starting a new session and can resume it', async () => {
+  const opts = { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(), log };
+  await launchClaude([], opts);
+  expect(spawned.args[0]).toBe('--session-id');
+  const id = spawned.args[1];
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await launchClaude(['--resume', id], opts)).toBe(0);
+});
+
+it('refuses to resume when the original token is missing, even with a usable login', async () => {
+  const id = '33333333-3333-4333-8333-333333333333';
+  writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 90, resetsAt: '2999-01-01T00:00:00Z' } } }, 'demo-host', 'konto1');
+  await launchClaude(['--session-id', id], { dataDir, loginOrg: 'demo-org-a', env: { CLAUDE_TOKEN_KONTO2: 'tok2' }, envFile: null, spawnFn: fakeSpawn(), log });
+  expect(spawned.opts.env.KAPREK_ACCOUNT).toBe('konto2');
+  spawned = null;
+  expect(await launchClaude(['--resume', id], { dataDir, loginOrg: 'demo-org-a', env: {}, envFile: null, spawnFn: fakeSpawn(), log })).toBe(5);
+  expect(spawned).toBeNull();
 });

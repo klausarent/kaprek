@@ -27,7 +27,7 @@ import { buildRulesPrompt, openPolicy } from '../memory/policy.mjs';
 import { loadPolicyFailOpen } from '../policy/policy.mjs';
 import { evaluateHardDenials, hardDenialsOf, cliDenyRules } from '../policy/guards.mjs';
 import { loadAccounts } from '../accounts/config.mjs';
-import { chooseSession } from '../accounts/session.mjs';
+import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
 import { snapshotFromRateLimit } from '../harness/probe-account.mjs';
 import { writeQuota } from '../proxy/store.mjs';
 
@@ -347,7 +347,11 @@ export async function runTurn({
   const handleEvent = (event) => {
     switch (event.type) {
       case 'init':
-        if (event.sessionId) cliSessionId = event.sessionId;
+        if (event.sessionId) {
+          if (accountId) bindSessionAccount(dataDir, event.sessionId, accountId, accountIdentity);
+          cliSessionId = event.sessionId;
+          if (accountId) writeHarnessMeta(dataDir, effectiveChatId, { harness: harnessName, cliSessionId, accountId, updatedAt: new Date().toISOString() });
+        }
         if (event.model) model = event.model;
         onEvent?.(event);
         break;
@@ -419,7 +423,11 @@ export async function runTurn({
         onEvent?.(event);
         break;
       case 'result':
-        if (event.sessionId) cliSessionId = event.sessionId;
+        if (event.sessionId) {
+          if (accountId) bindSessionAccount(dataDir, event.sessionId, accountId, accountIdentity);
+          cliSessionId = event.sessionId;
+          if (accountId) writeHarnessMeta(dataDir, effectiveChatId, { harness: harnessName, cliSessionId, accountId, updatedAt: new Date().toISOString() });
+        }
         onEvent?.(event);
         break;
       case 'approval':
@@ -676,25 +684,21 @@ export async function runTurn({
   const combined = [rulesPrompt, externalPrompt, guidedPrompt, memoryPrompt, rehydration].filter((part) => part !== '').join('\n\n');
   const appendSystemPrompt = combined === '' ? undefined : combined;
 
-  // Several own Claude subscriptions (accounts.json): start this turn on the
-  // one with the most room left. Without accounts.json nothing changes.
+  // Choose only for a new session; continuations must retain their account.
   let accountEnv = null;
   let accountId = null;
-  if (harnessName === 'claude-code') {
-    try {
-      if (loadAccounts(dataDir).configured) {
-        const session = chooseSession({ dataDir });
-        accountEnv = session.env;
-        accountId = session.env ? (session.pick.account?.id ?? null) : null;
-      }
-    } catch {
-      accountEnv = null;
-      accountId = null;
-    }
-  }
+  let accountIdentity = null;
 
   let turnResult;
   try {
+    if (harnessName === 'claude-code' && ((priorSessionId && priorMeta.accountId) || loadAccounts(dataDir).configured || fs.existsSync(path.join(dataDir, 'accounts.json')))) {
+      const session = chooseSession({ dataDir, sessionId: priorSessionId });
+      if (!session.env) throw new Error('Claude session account unavailable or exhausted; start refused');
+      accountEnv = session.env;
+      accountId = session.pick.account.id;
+      accountIdentity = session.identity;
+      if (accountIdentity?.kind === 'login' && !accountIdentity.org) throw new Error('Claude login identity unknown; start refused');
+    }
     turnResult = await harness.startTurn({
       cwd,
       ...(accountEnv ? { env: accountEnv } : {}),
@@ -747,7 +751,10 @@ export async function runTurn({
   }
   pendingTools.clear();
 
-  if (turnResult.sessionId) cliSessionId = turnResult.sessionId;
+  if (turnResult.sessionId) {
+    if (accountId) bindSessionAccount(dataDir, turnResult.sessionId, accountId, accountIdentity);
+    cliSessionId = turnResult.sessionId;
+  }
 
   // The windows this turn saw are the freshest reading of its account. Filed
   // here, the next turn does not start blind on a full account when no proxy
@@ -765,6 +772,7 @@ export async function runTurn({
     writeHarnessMeta(dataDir, effectiveChatId, {
       harness: harnessName,
       cliSessionId,
+      ...(accountId ? { accountId } : {}),
       updatedAt: new Date().toISOString(),
     });
   }

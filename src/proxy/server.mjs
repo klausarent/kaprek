@@ -65,7 +65,20 @@ export function createProxyServer({ dataDir, requestUpstream = openUpstream, now
       }
     }
 
-    const upReq = requestUpstream({ method: req.method, path: req.url, headers });
+    let upReq;
+    try {
+      upReq = requestUpstream({ method: req.method, path: req.url, headers });
+    } catch (err) {
+      // http.request throws synchronously on a header it refuses (e.g.
+      // ERR_INVALID_CHAR). Uncaught, that would take down the one process
+      // every session depends on; answer this request with a retryable 502.
+      const code = String(err?.code ?? err?.message ?? err);
+      res.writeHead(502, { 'content-type': 'application/json', 'x-should-retry': 'true' });
+      res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: `kaprek proxy: request not sent (${code})` } }));
+      req.resume();
+      finish({ status: 502, aborted: false, error: code });
+      return;
+    }
     upReq.setTimeout(upstreamIdleMs, () => upReq.destroy(Object.assign(new Error('upstream idle timeout'), { code: 'ETIMEDOUT' })));
 
     // Client gone at any point (Esc in Claude Code, closed terminal): cut the

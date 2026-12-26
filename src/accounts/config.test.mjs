@@ -17,6 +17,7 @@ describe('loadAccounts', () => {
       probeModel: 'haiku',
       accounts: [{ id: 'konto1', label: 'Konto 1', tokenEnv: null }],
       configured: false,
+      stripEnv: [],
     });
   });
 
@@ -42,6 +43,8 @@ describe('loadAccounts', () => {
       { id: 'konto1', label: 'Haupt', tokenEnv: null },
       { id: 'konto2', label: 'konto2', tokenEnv: 'CLAUDE_TOKEN_KONTO2' },
     ]);
+    // Dropped and duplicate entries still name variables a session must not inherit.
+    expect(out.stripEnv).toEqual(['CLAUDE_TOKEN_KONTO2', 'DUP', 'X']);
   });
 
   it('falls back to the default on broken JSON', () => {
@@ -99,11 +102,10 @@ describe('resolveToken', () => {
 });
 
 describe('accounts bound to an organization', () => {
-  it('keeps an org prefix and ignores a malformed one', () => {
+  it('keeps an org prefix and drops an account whose org is malformed', () => {
     fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null, org: '0a1b2c3d' }, { id: 'konto2', tokenEnv: null, org: 'not hex!' }] }));
     expect(loadAccounts(dir).accounts).toEqual([
       { id: 'konto1', label: 'konto1', tokenEnv: null, org: '0a1b2c3d' },
-      { id: 'konto2', label: 'konto2', tokenEnv: null },
     ]);
   });
 

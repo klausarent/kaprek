@@ -9,12 +9,25 @@ import { createFakeHarness } from '../harness/fake.mjs';
 import { ASK_TOOLS_CHAT, ASK_TOOLS_TRIGGER } from '../harness/settings.mjs';
 import { cliDenyRules } from '../policy/guards.mjs';
 import { readKnownTools } from '../harness/knownTools.mjs';
-import { readQuotas } from '../proxy/store.mjs';
+import { writeQuota, readQuotas } from '../proxy/store.mjs';
+import { loginOrgFrom } from '../accounts/config.mjs';
+
+vi.mock('../accounts/config.mjs', async (original) => ({ ...(await original()), loginOrgFrom: vi.fn(() => 'demo-org-a') }));
 
 let tmpDir;
 
 beforeEach(() => {
+  vi.mocked(loginOrgFrom).mockReturnValue('demo-org-a');
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-orchestrator-test-'));
+});
+
+test('an unknown login identity refuses the turn before the harness starts', async () => {
+  vi.mocked(loginOrgFrom).mockReturnValue(null);
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo', tokenEnv: null }] }));
+  let started = false;
+  const harness = { startTurn: async () => { started = true; return { sessionId: null, stopReason: 'result' }; } };
+  await expect(runTurn({ dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir })).rejects.toThrow(/identity/i);
+  expect(started).toBe(false);
 });
 
 afterEach(() => {
@@ -1211,4 +1224,39 @@ test('the windows a claude-code turn saw are filed for its account, so the next 
   };
   await runTurn({ dataDir: tmpDir, text: 'one', harness, harnessName: 'claude-code', cwd: tmpDir });
   expect(readQuotas(tmpDir).get('konto1')).toMatchObject({ source: 'turn', windows: { '5h': { usedPercent: 42 }, '7d': { usedPercent: 61 } } });
+});
+
+test('Claude continuations stay on their original account and fail closed when it is full', async () => {
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }, { id: 'demo-b', tokenEnv: null }] }));
+  const seen = [];
+  const harness = { startTurn: async (options) => {
+    seen.push({ account: options.env.KAPREK_ACCOUNT, sessionId: options.sessionId });
+    options.onEvent({ type: 'init', sessionId: 'demo-session' });
+    return { sessionId: 'demo-session', stopReason: 'result', error: null };
+  } };
+  const opts = { dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir };
+  const first = await runTurn(opts);
+  writeQuota(tmpDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 90, resetsAt: '2999-01-01T00:00:00Z' } } }, 'demo-host', 'demo-a');
+  await runTurn({ ...opts, chatId: first.chatId });
+  expect(seen).toEqual([{ account: 'demo-a', sessionId: undefined }, { account: 'demo-a', sessionId: 'demo-session' }]);
+  writeQuota(tmpDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } } }, 'demo-host', 'demo-a');
+  await expect(runTurn({ ...opts, chatId: first.chatId })).rejects.toThrow(/account/i);
+  expect(seen).toHaveLength(2);
+});
+
+test('removing account configuration cannot resume a bound Claude session on the inherited environment', async () => {
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }] }));
+  const harness = createFakeHarness({ script: [{ type: 'init', sessionId: 'demo-config-session' }] });
+  const opts = { dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir };
+  const first = await runTurn(opts);
+  fs.unlinkSync(path.join(tmpDir, 'accounts.json'));
+  await expect(runTurn({ ...opts, chatId: first.chatId })).rejects.toThrow(/account/i);
+});
+
+test('a legacy Claude session without an account mapping cannot select another account', async () => {
+  const harness = createFakeHarness({ script: [{ type: 'init', sessionId: 'demo-legacy-session' }] });
+  const opts = { dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir };
+  const first = await runTurn(opts);
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }] }));
+  await expect(runTurn({ ...opts, chatId: first.chatId })).rejects.toThrow(/account/i);
 });

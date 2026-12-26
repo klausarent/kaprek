@@ -6,17 +6,43 @@
 // inherited one for the /login account), tags the session for the proxy, and
 // hands over the terminal. Ctrl+C belongs to Claude Code while it runs, so
 // this process ignores SIGINT until claude exits.
+import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { resolveCli } from './claude-code.mjs';
-import { chooseSession } from '../accounts/session.mjs';
-import { defaultEnvFile } from '../accounts/config.mjs';
+import { chooseSession, bindSessionAccount, HIDDEN_RESUME_RE } from '../accounts/session.mjs';
+import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 
 function pct(v) {
   return v === null || v === undefined ? '–' : `${v} %`;
 }
 
-export async function launchClaude(args, { dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), spawnFn = nodeSpawn, log = console.error } = {}) {
-  const session = chooseSession({ dataDir, env, envFile, now });
+export async function launchClaude(args, { dataDir, env = process.env, envFile = defaultEnvFile(), loginOrg = loginOrgFrom(), now = Date.now(), spawnFn = nodeSpawn, log = console.error } = {}) {
+  // Interactive pickers and --continue choose their target inside Claude.
+  // Without its exact ID we cannot establish the original account safely.
+  const flags = args.slice(0, args.indexOf('--') < 0 ? args.length : args.indexOf('--'));
+  const values = (names) => flags.flatMap((arg, i) => {
+    const name = arg.split('=')[0];
+    return names.includes(name) ? [arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : flags[i + 1]] : [];
+  });
+  const resumes = values(['--resume', '-r']);
+  const ids = values(['--session-id']);
+  if (flags.some((a) => HIDDEN_RESUME_RE.test(a) || ['--continue', '-c', '--fork-session'].includes(a.split('=')[0])) ||
+      resumes.length > 1 || ids.length > 1 || (resumes.length && ids.length) ||
+      [...resumes, ...ids].some((id) => !id || id.startsWith('-'))) {
+    log('kaprek: Fortsetzung ohne eindeutige Konto-Zuordnung verweigert. `--resume <session-id>` verwenden.');
+    return 5;
+  }
+  const resumeId = resumes[0];
+  const sessionId = resumeId ?? ids[0] ?? randomUUID();
+  let session;
+  try {
+    session = chooseSession({ dataDir, env, envFile, loginOrg, now, sessionId: resumeId });
+    if (session.env) bindSessionAccount(dataDir, sessionId, session.pick.account.id, session.identity);
+  } catch {
+    log('kaprek: Claude-Kontowahl oder Session-Zuordnung fehlgeschlagen; Start verweigert.');
+    return 5;
+  }
+  if (!resumeId && !ids.length) args = ['--session-id', sessionId, ...args];
   const { pick } = session;
   if (!session.env) {
     if (pick.exhausted) log(`kaprek: alle Claude-Konten voll. Frühestens frei: ${pick.retryAt ?? 'unbekannt'}`);

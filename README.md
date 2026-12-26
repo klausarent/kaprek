@@ -25,7 +25,7 @@ npx kaprek
 
 No install and no config for kaprek itself, and it has no account of its own. Ctrl+C stops the server.
 
-Viewing transcripts needs nothing else. Chat and triggers need the `claude` CLI installed and signed in — kaprek runs your CLI and never asks for an API key.
+Viewing transcripts needs nothing else. Chat and triggers need the `claude` CLI installed and signed in — kaprek runs your CLI and never asks for an API key. It also takes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` out of every turn it starts: Claude Code prefers them over your login, so a key left in the shell would be billed for every turn.
 
 ## How you work with it: zero steps
 
@@ -755,6 +755,17 @@ persisted. The probe model defaults to haiku; set `"probeModel"` in
 account is rejected at no cost, one with room costs a few thousand tokens
 and about three seconds. Accounts known to be full until a later reset are
 not probed.
+
+A session stays on the account that started it. kaprek notes the account per
+session under `<dataDir>/account-sessions/`: session id, account id and, for a
+`/login` account, its organization id. No token is written. The next
+turn in the same chat, `kaprek claude --resume <id>` and `kaprek accounts exec`
+continue on that account. They refuse when it is full, when its token is
+missing, or when the machine is logged in to another organization.
+`kaprek claude` also refuses `--continue`, `--fork-session` and `--resume`
+without an id, because none of them says which session is meant. Sessions from
+before this version have no note: open them with plain `claude --resume <id>`,
+and start a new chat in kaprek.
 
 ## Starting and stopping
 
