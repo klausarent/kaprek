@@ -7,9 +7,9 @@ import { extractPaths, verdictFor, MAX_PATHS_PER_SESSION } from './verdict.mjs';
 const CWD = 'C:\\work\\demo';
 
 test('absolute Windows and POSIX paths are found, trailing punctuation and line numbers dropped', () => {
-  const text = 'See C:\\work\\demo\\src\\a.mjs:12 and (C:\\work\\demo\\README.md). Also /home/klaus/notes/todo.md, then done.';
+  const text = 'See C:\\work\\demo\\src\\a.mjs:12 and (C:\\work\\demo\\README.md). Also /home/demo/notes/todo.md, then done.';
   const found = extractPaths(text);
-  expect(found).toEqual([path.resolve('C:\\work\\demo\\src\\a.mjs'), path.resolve('C:\\work\\demo\\README.md'), path.resolve('/home/klaus/notes/todo.md')]);
+  expect(found).toEqual([path.resolve('C:\\work\\demo\\src\\a.mjs'), path.resolve('C:\\work\\demo\\README.md'), path.resolve('/home/demo/notes/todo.md')]);
 });
 
 test('relative paths need a cwd; without one they are dropped rather than anchored to the process', () => {

@@ -189,8 +189,8 @@ export function isoFix(ts) {
 }
 
 export function projectSlugToPath(slug) {
-  // "C--Users-karent-Documents-Software" bzw. "-C--Users-karent-..." (führender
-  // Strich je nach Claude-Version) → "C:\Users\karent\Documents\Software"
+  // "C--Users-demo-Documents-Software" bzw. "-C--Users-demo-..." (führender
+  // Strich je nach Claude-Version) → "C:\Users\demo\Documents\Software"
   // (heuristisch; cwd aus dem Transkript ist verlässlicher)
   const m = /^-?([A-Za-z])--(.*)$/.exec(slug);
   if (!m) return '';

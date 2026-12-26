@@ -44,8 +44,8 @@ test('no memory directory at all: scanned 0, nothing written', () => {
 });
 
 test('defaultMemoryDir: homedir turned into the same slug the real memory folder uses, KAPREK_MEMORY_DIR overrides it', () => {
-  const homedir = 'C:\\Users\\karent';
-  expect(defaultMemoryDir({ homedir, env: {} })).toBe(path.join(homedir, '.claude', 'projects', 'C--Users-karent', 'memory'));
+  const homedir = 'C:\\Users\\demo';
+  expect(defaultMemoryDir({ homedir, env: {} })).toBe(path.join(homedir, '.claude', 'projects', 'C--Users-demo', 'memory'));
   expect(defaultMemoryDir({ homedir, env: { KAPREK_MEMORY_DIR: 'D:\\elsewhere' } })).toBe('D:\\elsewhere');
 });
 

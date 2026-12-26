@@ -3,8 +3,7 @@
 // stores — so a freshly installed kaprek starts knowing what Fable already
 // knows, instead of empty.
 //
-// Two extraction stages produce the input this module consumes (see
-// C:\Users\karent\Documents\Software\tools\ccview-docs\plans\2026-08-28-kaprek-befuellen.md):
+// Two extraction stages produce the input this module consumes:
 // an LLM stage turns prose sources into flat JSONL manifest lines, and this
 // module — deterministic, no LLM, no network — turns those lines into scopes,
 // facts and missions via the ordinary store APIs (store.mjs, missions/store.mjs).

@@ -43,8 +43,8 @@ describe('buildWorkflow', () => {
   test('refuses an absolute path rather than quietly stripping it', () => {
     // Half a field is worse than a refusal: the file still looks complete,
     // and whoever receives it finds out at run time.
-    expect(() => buildWorkflow({ id: 'x', title: 't', preset: { ...preset, firstPrompt: 'Read C:\\Users\\klaus\\notes.md first' } })).toThrow(/absolute path/);
-    expect(() => buildWorkflow({ id: 'x', title: 't', preset: { ...preset, firstPrompt: 'Read /home/klaus/notes.md first' } })).toThrow(InvalidWorkflowError);
+    expect(() => buildWorkflow({ id: 'x', title: 't', preset: { ...preset, firstPrompt: 'Read C:\\Users\\demo\\notes.md first' } })).toThrow(/absolute path/);
+    expect(() => buildWorkflow({ id: 'x', title: 't', preset: { ...preset, firstPrompt: 'Read /home/demo/notes.md first' } })).toThrow(InvalidWorkflowError);
   });
 
   test('refuses anything that names or looks like a secret', () => {
@@ -145,7 +145,7 @@ describe('what Grok found', () => {
         id: 'x',
         title: 't',
         preset,
-        recipe: { id: 'r', title: 'Runs in /home/klaus/repo', steps: [{ id: 'a', agent: 'grok' }], edges: [{ from: 'a', to: 'a' }] },
+        recipe: { id: 'r', title: 'Runs in /home/demo/repo', steps: [{ id: 'a', agent: 'grok' }], edges: [{ from: 'a', to: 'a' }] },
       }),
     ).toThrow(/absolute path/);
   });

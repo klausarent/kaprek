@@ -148,11 +148,11 @@ describe('provenance (P4b)', () => {
       text: 'the nightly deploy runs at 03:00 UTC',
       origin: 'memory-sync:project_kaprek.md',
       sourceKind: 'file',
-      path: 'C:\\Users\\klaus\\.claude\\Bearer sk-a1b2c3d4e5f6g7h8\\memory\\project_kaprek.md',
+      path: 'C:\\Users\\demo\\.claude\\Bearer sk-a1b2c3d4e5f6g7h8\\memory\\project_kaprek.md',
       pathRange: { from: 3, to: 9 },
     });
     expect(fact.sourceKind).toBe('file');
-    expect(fact.path).toBe('C:\\Users\\klaus\\.claude\\Bearer [REDACTED]\\memory\\project_kaprek.md');
+    expect(fact.path).toBe('C:\\Users\\demo\\.claude\\Bearer [REDACTED]\\memory\\project_kaprek.md');
     expect(fact.pathRange).toEqual({ from: 3, to: 9 });
   });
 

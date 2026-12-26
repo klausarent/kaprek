@@ -4317,7 +4317,7 @@ test('workflows: an absolute path is refused at export, not stripped', async () 
   const res = await postJson(`${url}/api/workflows`, {
     id: 'leaky',
     title: 'Leaky',
-    preset: { id: 'leaky', title: 'Leaky', firstPrompt: 'Read C:\\Users\\klaus\\notes.md first' },
+    preset: { id: 'leaky', title: 'Leaky', firstPrompt: 'Read C:\\Users\\demo\\notes.md first' },
   });
   expect(res.status).toBe(400);
   expect((await res.json()).error).toMatch(/absolute path/);

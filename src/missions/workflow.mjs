@@ -59,7 +59,7 @@ const SECRET_HINT = new RegExp(
 // Windows drive letters, UNC shares, ~ expansions, and any absolute POSIX
 // path — not just the three home directories the first version knew about.
 // /opt, /var, /tmp and \\server\share name one machine just as much as
-// /home/klaus does. (Grok's review.)
+// /home/demo does. (Grok's review.)
 const ABSOLUTE_PATH = /(^|[\s"'(=])([A-Za-z]:[\\/]|\\\\[^\\\s]+\\|~[/\\]|\/[A-Za-z_][\w.-]*\/)/;
 
 /**

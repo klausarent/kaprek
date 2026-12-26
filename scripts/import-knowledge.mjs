@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // CLI around src/memory/import.mjs: reads a manifest directory (scope-map.json,
 // manifest-*.jsonl fact files, an optional missions.jsonl) and imports it into
-// kaprek's memory and mission stores. See
-// C:\Users\karent\Documents\Software\tools\ccview-docs\plans\2026-08-28-kaprek-befuellen.md
+// kaprek's memory and mission stores. That module's header describes the format.
 //
 // Usage: node scripts/import-knowledge.mjs --dir <manifest-dir> [--data-dir <path>] [--dry-run]
 import fs from 'node:fs';
