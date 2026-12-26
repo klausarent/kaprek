@@ -446,6 +446,7 @@ test('search routes report available:false when sqlite is unavailable, via impor
     reason: 'no sqlite here',
     future: false,
     artifacts: { copied: 0, skipped: 0 },
+    preserved: { copied: 0, skipped: 0 },
   });
 });
 
