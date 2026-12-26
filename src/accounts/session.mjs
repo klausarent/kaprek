@@ -98,9 +98,9 @@ function credentials(accounts, { env, envFile, loginOrg }) {
  * Returns [{id, result: 'ok' | 'auth-error' | 'none'}].
  */
 export function refreshStale({ dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), loginOrg = loginOrgFrom(), probeFn = probeAccount, lock = acquireProbeLock } = {}) {
-  const { accounts, thresholds, staleMinutes, probeModel } = loadAccounts(dataDir);
+  const { accounts, thresholds, staleMinutes, probeModel, stripEnv = [] } = loadAccounts(dataDir);
   const { tokens, usable } = credentials(accounts, { env, envFile, loginOrg });
-  const strip = accounts.map((a) => a.tokenEnv).filter(Boolean);
+  const strip = [...new Set([...stripEnv, ...accounts.map((a) => a.tokenEnv).filter(Boolean)])];
   const staleRows = () =>
     pickAccount({ accounts, usable, quotas: readQuotas(dataDir), thresholds, now, staleMs: staleMinutes * 60_000 }).rows.filter((r) => r.stale && !r.full);
   if (!staleRows().length) return [];
@@ -168,7 +168,7 @@ export function bindSessionAccount(dataDir, sessionId, accountId, identity) {
 export function chooseSession({ dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), loginOrg = loginOrgFrom(), probe = false, probeFn, sessionId } = {}) {
   const binding = sessionId ? sessionBinding(dataDir, sessionId) : null;
   const accountId = binding?.accountId;
-  const { accounts, thresholds, staleMinutes, configured } = loadAccounts(dataDir);
+  const { accounts, thresholds, staleMinutes, configured, stripEnv = [] } = loadAccounts(dataDir);
   if ((!configured && fs.existsSync(accountsPath(dataDir))) || (accountId && !configured)) throw new Error('Claude account configuration unavailable');
   const candidates = accountId ? accounts.filter((a) => a.id === accountId) : accounts;
   const { tokens, usable, unusable } = credentials(accounts, { env, envFile, loginOrg });
@@ -185,7 +185,7 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   const pick = pickAccount({ accounts: candidates, usable, quotas: readQuotas(dataDir), thresholds, now, staleMs: staleMinutes * 60_000 });
   const pid = readPid(dataDir);
   const proxyPort = pid && isAlive(pid.pid) ? pid.port : null;
-  const strip = accounts.map((a) => a.tokenEnv).filter(Boolean);
+  const strip = [...new Set([...stripEnv, ...accounts.map((a) => a.tokenEnv).filter(Boolean)])];
   const sessionEnvironment = pick.account ? sessionEnv({ base: env, account: pick.account, token: tokens.get(pick.account.id), proxyPort, strip }) : null;
   return { pick, env: sessionEnvironment, identity: pick.account ? identityFor(pick.account) : null, unusable, proxyPort, probed };
 }

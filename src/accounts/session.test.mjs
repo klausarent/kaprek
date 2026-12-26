@@ -136,6 +136,24 @@ describe('council fixes: foreign credentials', () => {
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
     expect(env.PATH).toBe('p');
   });
+
+  it('a dropped account (malformed org) still has its token variable stripped from every child env', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-session-'));
+    fs.writeFileSync(
+      accountsPath(dataDir),
+      JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: 'CLAUDE_TOKEN_KONTO1' }, { id: 'konto2', org: 'not hex!', tokenEnv: 'CLAUDE_TOKEN_KONTO2' }] }),
+    );
+    const env = { CLAUDE_TOKEN_KONTO1: 'tok' + '1', CLAUDE_TOKEN_KONTO2: 'tok' + '2', PATH: 'p' };
+    const s = chooseSession({ dataDir, env, envFile: null });
+    expect(s.pick.account.id).toBe('konto1');
+    expect(s.env.CLAUDE_TOKEN_KONTO2).toBeUndefined();
+    expect(s.env.CLAUDE_TOKEN_KONTO1).toBeUndefined();
+    expect(s.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok1');
+    const probedEnvs = [];
+    refreshStale({ dataDir, env, envFile: null, probeFn: ({ env: e }) => (probedEnvs.push(e), null), lock: () => () => {} });
+    expect(probedEnvs).toHaveLength(1);
+    expect(probedEnvs[0].CLAUDE_TOKEN_KONTO2).toBeUndefined();
+  });
 });
 
 describe('probe lock', () => {

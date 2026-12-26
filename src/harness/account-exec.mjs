@@ -8,9 +8,13 @@
 // must never turn a failed selection into a different account.
 //
 // stdin and stdout are relayed byte for byte (they carry the ACP JSON-RPC
-// stream); stderr is inherited, and kaprek's own notes go there. While
-// relaying, every stdout line that carries one of claude-agent-acp's markers
-// is read:
+// stream); stderr is inherited, and kaprek's own notes go there. Requests
+// that open a session (session/load, session/resume, session/fork) or address
+// one this child has not opened are checked against the session's saved
+// account; a refused request gets a JSON-RPC error answer on stdout, and the
+// agent with its other sessions keeps running. Answers to session/new and
+// session/fork bind the new session ID to the account. While relaying, every
+// stdout line that carries one of claude-agent-acp's markers is read:
 //   _claude/rateLimit                  the account's windows → quota file
 //   jetbrains.air.sessionFailure       category 'limit' without actions
 //                                      (quota_exhausted) → filed 'rejected',
@@ -29,6 +33,98 @@ const FAILURE_KEY = 'sessionFailure';
 // A run streams a rate-limit reading with every model answer; the file needs one now and then.
 const WRITE_EVERY_MS = 15_000;
 const PARENT_CHECK_MS = 5_000;
+// Lines up to this size are parsed whole; longer ones are judged by their head.
+const LINE_LIMIT = 16 * 1024 * 1024;
+// Requests that open an existing session in the child: always checked.
+const OPENS = new Set(['session/load', 'session/resume', 'session/fork']);
+const UNKNOWN = Symbol('unknown');
+
+/**
+ * Reads the top-level `id`, `method`, `params` and `params.sessionId` from
+ * the visible start of a JSON object that is too long to buffer. A field
+ * counts only when its whole value is visible; a repeated field marks the
+ * line `duplicate`. `paramsComplete`: params was read to its end.
+ */
+export function scanHead(text) {
+  const fields = new Map();
+  const out = { fields, duplicate: false, paramsComplete: false };
+  const n = text.length;
+  let i = 0;
+  const ws = () => { while (i < n && ' \t\r\n'.includes(text[i])) i++; };
+  const stringEnd = (from) => {
+    let j = from + 1;
+    while (j < n && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+    return j < n ? j + 1 : -1;
+  };
+  const set = (key, value) => {
+    if (fields.has(key)) out.duplicate = true;
+    fields.set(key, value);
+  };
+  const skipContainer = () => {
+    let depth = 0;
+    while (i < n) {
+      const c = text[i];
+      if (c === '"') {
+        const e = stringEnd(i);
+        if (e < 0) return false;
+        i = e;
+        continue;
+      }
+      if (c === '{' || c === '[') depth++;
+      else if ((c === '}' || c === ']') && --depth === 0) { i++; return true; }
+      i++;
+    }
+    return false;
+  };
+  const object = (prefix) => {
+    i++; // '{'
+    for (;;) {
+      ws();
+      if (i >= n) return false;
+      if (text[i] === '}') { i++; return true; }
+      if (text[i] !== '"') return false;
+      const ke = stringEnd(i);
+      if (ke < 0) return false;
+      const key = prefix + JSON.parse(text.slice(i, ke));
+      i = ke;
+      ws();
+      if (text[i] !== ':') return false;
+      i++;
+      ws();
+      if (i >= n) return false;
+      const c = text[i];
+      if (c === '"') {
+        const e = stringEnd(i);
+        if (e < 0) return false;
+        set(key, JSON.parse(text.slice(i, e)));
+        i = e;
+      } else if (c === '{' && key === 'params') {
+        set(key, 'object');
+        if (!object('params.')) return false;
+        out.paramsComplete = true;
+      } else if (c === '{' || c === '[') {
+        if (!skipContainer()) return false;
+        set(key, UNKNOWN);
+      } else {
+        const m = /^(?:-?\d[\d.eE+-]*|true|false|null)/.exec(text.slice(i, i + 64));
+        if (!m || i + m[0].length >= n) return false;
+        set(key, JSON.parse(m[0]));
+        i += m[0].length;
+      }
+      ws();
+      if (text[i] === ',') { i++; continue; }
+      if (text[i] === '}') { i++; return true; }
+      return false;
+    }
+  };
+  try {
+    ws();
+    if (text[i] === '{') object('');
+  } catch {
+    // An unreadable key or value ends the head.
+  }
+  return out;
+}
 
 function findKey(obj, key, depth = 0) {
   if (!obj || typeof obj !== 'object' || depth > 8) return undefined;
@@ -157,6 +253,7 @@ export async function execWithAccount(command, args, {
   parentPid = process.ppid,
   alive = isAlive,
   parentCheckMs = PARENT_CHECK_MS,
+  lineLimit = LINE_LIMIT,
 } = {}) {
   // Opaque shell programs cannot be checked for a continuation safely.
   const executable = command.split(/[\\/]/).at(-1).replace(/\.exe$/i, '').toLowerCase();
@@ -202,47 +299,123 @@ export async function execWithAccount(command, args, {
     let settled = false;
     let timer = null;
     let refused = false;
+    // Requests whose answer carries a new session ID (session/new, session/fork).
     const newRequests = new Set();
+    // Sessions this child already runs on our account: no further lookup.
+    const opened = new Set();
     const decoder = new StringDecoder('utf8');
     let input = '';
+    let inputMode = 'line'; // 'line' | 'stream' (forward to newline) | 'drop' (discard to newline)
+    // Output only: a broken binding cannot be undone once the child answered.
     const refuse = (err) => {
       refused = true;
-      log(`kaprek: Session-Zuordnung gescheitert (${err.message}), Fortsetzung verweigert`);
+      log(`kaprek: Session-Zuordnung gescheitert (${err.message}), Agent beendet`);
       forward('SIGTERM');
       done(5);
     };
+    // Our own answers wait until the child's output stands at a line start.
+    let outAtLineStart = true;
+    const ownLines = [];
+    const flushOwn = () => {
+      while (outAtLineStart && ownLines.length) stdout.write(ownLines.shift());
+    };
+    const reject = (ids, err) => {
+      log(`kaprek: ACP-Anfrage abgelehnt (${err.message})`);
+      const answer = (id) => ({ jsonrpc: '2.0', id, error: { code: -32603, message: `kaprek: ${err.message}` } });
+      ownLines.push(`${JSON.stringify(ids.length === 1 ? answer(ids[0]) : ids.map(answer))}\n`);
+      flushOwn();
+    };
+    const toChild = (text) => {
+      if (!child.stdin.write(text)) stdin.pause?.();
+    };
+    // Throws when this request must not reach the child. `sessionId` is
+    // undefined when the request has none, UNKNOWN when it could not be read.
+    const check = (method, id, sessionId) => {
+      if (typeof method !== 'string' || !method.startsWith('session/')) return;
+      if (method === 'session/new') {
+        if (session.identity?.kind === 'login' && !session.identity.org) throw new Error('Claude login identity unknown');
+        newRequests.add(id);
+        return;
+      }
+      if (sessionId === undefined) {
+        // session/list and other requests without a session.
+        if (OPENS.has(method)) throw new Error('Claude session ID missing');
+        return;
+      }
+      if (typeof sessionId !== 'string' || !sessionId) throw new Error('Claude session ID missing or unreadable');
+      if (!OPENS.has(method) && opened.has(sessionId)) return;
+      // No fresh account selection for a continuation. The child cannot change
+      // credentials; a session belonging to another account is refused.
+      const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
+      if (!bound.env || bound.pick.account.id !== accountId) throw new Error('Claude session account unavailable or different');
+      opened.add(sessionId);
+      if (method === 'session/fork') newRequests.add(id);
+    };
     const relayInput = (line) => {
       if (settled) return;
+      let msg;
+      try { msg = JSON.parse(line); } catch { /* Non-ACP command input. */ }
+      const batch = Array.isArray(msg) ? msg : [msg];
       try {
-        let msg;
-        try { msg = JSON.parse(line); } catch { /* Non-ACP command input. */ }
-        if (msg?.method?.startsWith('session/')) {
-          if (msg.method === 'session/new') {
-            if (session.identity?.kind === 'login' && !session.identity.org) throw new Error('Claude login identity unknown');
-            newRequests.add(msg.id);
-          } else {
-            const sessionId = msg.params?.sessionId;
-            if (typeof sessionId !== 'string' || !sessionId) throw new Error('Claude session ID missing');
-            // No fresh account selection for a load. The child cannot change
-            // credentials; a session belonging to another account is refused.
-            const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
-            if (!bound.env || bound.pick.account.id !== accountId) throw new Error('Claude session account unavailable or different');
-          }
+        for (const m of batch) {
+          if (m && typeof m === 'object') check(m.method, m.id, m.params?.sessionId);
         }
-        if (!child.stdin.write(line)) stdin.pause?.();
       } catch (err) {
-        refuse(err);
+        reject(batch.map((m) => m?.id ?? null), err);
+        return;
       }
+      toChild(line);
+    };
+    // A line beyond lineLimit (a pasted screenshot, say) is judged by its head
+    // and then streamed; it is refused only when the head cannot settle it.
+    const oversizedInput = () => {
+      const head = input.trimStart();
+      let id = null;
+      try {
+        if (!head.startsWith('{')) {
+          if (head.startsWith('[')) throw new Error('ACP batch too large to check');
+        } else {
+          const f = scanHead(input);
+          if (f.duplicate) throw new Error('ACP request ambiguous');
+          if (f.fields.has('id')) id = f.fields.get('id');
+          if (!f.fields.has('method')) throw new Error('ACP request too large to check');
+          const method = f.fields.get('method');
+          let sessionId;
+          if (f.fields.has('params.sessionId')) sessionId = f.fields.get('params.sessionId');
+          else if (!f.paramsComplete) sessionId = UNKNOWN;
+          check(method, id, sessionId);
+        }
+      } catch (err) {
+        reject([id], err);
+        inputMode = 'drop';
+        input = '';
+        return;
+      }
+      toChild(input);
+      inputMode = 'stream';
+      input = '';
     };
     const onInput = (chunk) => {
-      input += decoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      let end;
-      while (!settled && (end = input.indexOf('\n')) >= 0) {
-        const line = input.slice(0, end + 1);
-        input = input.slice(end + 1);
+      let text = decoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      while (!settled && text) {
+        const end = text.indexOf('\n');
+        if (inputMode !== 'line') {
+          const part = end < 0 ? text : text.slice(0, end + 1);
+          if (inputMode === 'stream') toChild(part);
+          text = end < 0 ? '' : text.slice(end + 1);
+          if (end >= 0) inputMode = 'line';
+          continue;
+        }
+        if (end < 0) {
+          input += text;
+          if (input.length > lineLimit) oversizedInput();
+          return;
+        }
+        const line = input + text.slice(0, end + 1);
+        input = '';
+        text = text.slice(end + 1);
         relayInput(line);
       }
-      if (input.length > 8 * 1024 * 1024) refuse(new Error('ACP input line too large'));
     };
     const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'];
     const forward = (sig) => {
@@ -254,8 +427,9 @@ export async function execWithAccount(command, args, {
     };
     const onEnd = () => {
       try {
-        input += decoder.end();
-        if (input) relayInput(input);
+        const tail = decoder.end();
+        if (inputMode === 'stream') toChild(tail);
+        else if (inputMode === 'line' && input + tail) relayInput(input + tail);
         child?.stdin?.end();
       } catch {
         // already closed
@@ -298,6 +472,7 @@ export async function execWithAccount(command, args, {
     stdin.on('end', onEnd);
 
     let rest = '';
+    let skipOutput = false; // an oversized line nobody waits for: forward without reading
     const outputDecoder = new StringDecoder('utf8');
     const inspectOutput = (line) => {
       if (settled) return;
@@ -309,29 +484,58 @@ export async function execWithAccount(command, args, {
           if (!msg.error) {
             if (typeof msg.result?.sessionId !== 'string' || !msg.result.sessionId) throw new Error('ACP new session ID missing');
             bindSessionAccount(dataDir, msg.result.sessionId, accountId, session.identity);
+            opened.add(msg.result.sessionId);
           }
         }
         for (const e of scanLine(line)) recorder?.event(e);
       } catch (err) { refuse(err); }
     };
+    const oversizedOutput = () => {
+      const f = rest.trimStart().startsWith('{') ? scanHead(rest) : null;
+      const id = f?.fields.get('id');
+      // Only the answer to a pending session/new or session/fork must be read whole.
+      if (newRequests.size && (!f || f.duplicate || (!f.fields.has('method') && (!f.fields.has('id') || newRequests.has(id))))) {
+        refuse(new Error('ACP output line too large'));
+        return;
+      }
+      skipOutput = true;
+      rest = '';
+    };
     const onDrain = () => { if (!settled) child.stdout.resume(); };
     stdout.on?.('drain', onDrain);
     child.stdout.on('data', (chunk) => {
-      rest += outputDecoder.write(chunk);
-      let end;
-      while (!settled && (end = rest.indexOf('\n')) >= 0) {
-        const line = rest.slice(0, end + 1);
-        rest = rest.slice(end + 1);
+      let text = outputDecoder.write(chunk);
+      while (!settled && text) {
+        const end = text.indexOf('\n');
+        if (skipOutput) {
+          text = end < 0 ? '' : text.slice(end + 1);
+          if (end >= 0) skipOutput = false;
+          continue;
+        }
+        if (end < 0) {
+          rest += text;
+          if (rest.length > lineLimit) oversizedOutput();
+          break;
+        }
+        const line = rest + text.slice(0, end + 1);
+        rest = '';
+        text = text.slice(end + 1);
         inspectOutput(line);
       }
-      if (rest.length > 8 * 1024 * 1024) refuse(new Error('ACP output line too large'));
       // Inspect a completed ACP response before forwarding its final bytes,
       // while keeping partial output (terminal prompts included) immediate.
-      if (!settled && !stdout.write(chunk)) child.stdout.pause();
+      if (settled || !chunk.length) return;
+      const ok = stdout.write(chunk);
+      outAtLineStart = (typeof chunk === 'string' ? chunk.at(-1) : String.fromCharCode(chunk[chunk.length - 1])) === '\n';
+      flushOwn();
+      if (!ok) child.stdout.pause();
     });
     child.stdout.on('end', () => {
-      rest += outputDecoder.end();
-      if (rest) inspectOutput(rest);
+      const tail = outputDecoder.end();
+      if (!skipOutput && rest + tail) inspectOutput(rest + tail);
+      if (!outAtLineStart && ownLines.length) stdout.write('\n');
+      outAtLineStart = true;
+      flushOwn();
       stdout.off?.('drain', onDrain);
     });
 

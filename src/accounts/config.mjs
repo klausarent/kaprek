@@ -47,8 +47,14 @@ export function loadAccounts(dataDir) {
   try {
     raw = JSON.parse(fs.readFileSync(accountsPath(dataDir), 'utf8'));
   } catch {
-    return fallback;
+    return { ...fallback, stripEnv: [] };
   }
+  // Every syntactically valid tokenEnv in the file, including those of
+  // dropped or duplicate entries: a session on one account must never inherit
+  // another account's token, even one this loader refused to use.
+  const stripEnv = [...new Set((Array.isArray(raw?.accounts) ? raw.accounts : [])
+    .map((a) => a?.tokenEnv)
+    .filter((name) => typeof name === 'string' && ENV_NAME_RE.test(name)))];
   const seen = new Set();
   const accounts = [];
   for (const a of Array.isArray(raw?.accounts) ? raw.accounts : []) {
@@ -68,7 +74,7 @@ export function loadAccounts(dataDir) {
     seen.add(a.id);
     accounts.push(entry);
   }
-  if (accounts.length === 0) return fallback;
+  if (accounts.length === 0) return { ...fallback, stripEnv };
   const t = raw?.thresholds ?? {};
   return {
     thresholds: {
@@ -80,6 +86,7 @@ export function loadAccounts(dataDir) {
     probeModel: probeModel(raw?.probeModel),
     accounts,
     configured: true,
+    stripEnv,
   };
 }
 
