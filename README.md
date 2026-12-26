@@ -321,7 +321,15 @@ interrupted by a restart says so instead of being quietly asked again.
 
 ### From the terminal (`kaprek council`)
 
-`kaprek council "<question>" [--file <path>]... [--cwd <dir>] [--constraint <text>]... [--diff [<ref>]] [--json]` asks the configured peers blind and in parallel, from any terminal — no browser turn needed. Files go out as the same redacted snapshots the web council uses; a secrets file is refused. The verdicts are printed and saved under `<dataDir>/council/cli/<timestamp>.json`. Exit 0 with answers, 1 when a peer or snapshot failed, 2 on bad arguments.
+`kaprek council "<question>" [--file <path>]... [--cwd <dir>] [--constraint <text>]... [--diff [<ref>]] [--json]` asks the configured peers blind and in parallel, from any terminal — no browser turn needed. Files go out as the same redacted snapshots the web council uses; a secrets file is refused. The verdicts are printed and saved under `<dataDir>/council/cli/<timestamp>.json`.
+
+Exit codes for the terminal command:
+
+- **0:** a consultation result was returned, including an empty result where no peer answered. Dissent, unreachable peers and refused files do not change this code. A failure to save the result prints a warning and still exits 0. Read the result to assess the review.
+- **1:** argument parsing failed, building the diff reported an error, or an exception was caught while preparing or running the consultation.
+- **2:** no council is possible because no engine is set up yet or there is no peer distinct from the lead engine.
+
+`kaprek council` without arguments, or with `-h` / `--help` as its first argument, prints usage and exits 0. These command exit codes are separate from the Stop hook's signals below.
 
 `--diff [<ref>]` adds the working tree's changes against `<ref>` (default `HEAD`) as one more snapshot — `git diff --stat`, `git diff`, and the untracked files, combined into a virtual `git-diff.patch` and put through the same redaction as `--file`, at hunk granularity: a secrets file's own hunk is removed and named as `[redacted: <path>]` rather than the whole diff being refused. Capped at 200,000 characters; past that the snapshot is cut with a note. `--diff` and `--file` combine freely. Outside a git repo, or with nothing to diff, it prints why and exits 1.
 
@@ -800,7 +808,7 @@ kaprek does not run `/login`, does not close the old windows and does not hand o
 
 kaprek can install a Claude Code **Stop** hook that gently enforces the policy engine's rules (e.g. flagging a session that made a commit without a linked board task). It is opt-in only — nothing is installed by default.
 
-Important: a Stop hook fires *after* the turn already ended — after any tool call in it, including a `git commit`, already ran. It cannot prevent a commit or require a task link "before" one happens; it can only look back at the transcript once the turn is over and react (log, warn, or refuse to end that particular Stop event) to what already occurred. Think of it as a nag, not a gate.
+A Stop hook runs when the agent tries to finish its turn, after the turn's tool calls have run. A `git commit` made during the turn has already happened. The hook can inspect the transcript and emit a warning or a request to block that Stop event. It cannot undo an action or enforce a task link before the commit. The policy check and the Council check use different signals, described below; Claude Code documents both in its [hooks reference](https://code.claude.com/docs/en/hooks#stop-decision-control).
 
 - `kaprek hooks install` adds four entries to `~/.claude/settings.json` — the Stop hook, the SessionStart hook below, the SessionEnd hook, and the UserPromptSubmit hook (backs up the file first, leaves any other hooks untouched). The entries record the path of the copy you ran, so `npx kaprek hooks install` points them into npm's npx cache, which npm may clear; it installs anyway and prints a warning on stderr. For hooks that last, install globally first: `npm i -g kaprek && kaprek hooks install`.
 - `kaprek hooks uninstall` removes only those entries, at any time, identified by a stable `--managed-by` marker so a later reinstall never creates a duplicate.
@@ -832,15 +840,15 @@ Since the terminal is where the work happens, the Stop hook also makes the termi
 
 - **Session ledger.** Every Stop, SessionStart and SessionEnd appends one line to `<dataDir>/ledger/sessions.jsonl`: type (`start`/`stop`/`end`), session id, working directory, transcript path, timestamp, and — for `end` only — the session-end reason Claude Code reports (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`). Nothing from the transcript itself. This is what tells `kaprek resume` a session apart from a headless/cron run that never touched a hook — see [Resume after a crash](#resume-after-a-crash-kaprek-resume) — and whether it ended (`lastType: "end"`) or is still open.
 - **Remember blocks.** When the assistant's turn contains a fenced ```kaprek-remember block (same protocol as kaprek's own turns), its lines become memory facts in the scope `project:<basename(cwd)>` (created under `person:local` if missing), origin `terminal:<sessionId>`. Nothing else is harvested — no auto-summaries, no transcript excerpts. The hook reads the transcript in bounded chunks from the tail, remembers where it stopped (`<dataDir>/memory/harvest/`), and never re-writes a fact it already wrote.
-- Budget: 1.5 s for the harvest, exit 0 always; anything unfinished waits for the next Stop.
+- Budget: 1.5 s for the harvest; anything unfinished waits for the next Stop. Harvest errors are ignored. The policy and Council checks determine the hook's output and exit code.
 
-Policy mode lives in `<dataDir>/policy.json`: `observe` (default) fully evaluates both rules and logs any violation to `policy.log`, but always resolves to allow — it's for seeing what would happen before switching modes. `warn` writes its reasons to stderr (Claude Code hooks reference exit 0 as no objection either way, so this is best-effort visibility, not a blocking signal). `block` is the only mode that can actually end a turn abnormally, and even then at most once per session. The hook fails open on any internal error — a bug here must never stop you from ending a turn. This is the single exception to kaprek's read-only promise; every other feature only reads `~/.claude/projects`.
+Policy mode lives in `<dataDir>/policy.json`: `observe` (default) evaluates both rules and logs violations to `policy.log`, then returns allow. `warn` writes its reasons to stderr with exit 0; Claude Code does not pass that text to Claude. A policy `block` decision is emitted as `{"decision":"block","reason":"..."}` on stdout with exit 0. The policy check uses a per-session marker to avoid repeated block decisions. Internal errors fail open; the hook's three-second self-timeout exits 0. If the Council check fires, its exit-2 signal takes precedence over the policy output.
 
 ### Council as a gate
 
-The Stop hook also runs a second, independent check: has this session's uncommitted change grown large enough that ending the turn without a second opinion would be reckless? It fires — once per session — when the working directory is a git repo, `git diff --stat HEAD` covers at least 5 files (untracked files count as files) or at least 150 changed lines, and no `kaprek council` result from this session already exists. The turn is blocked with a message telling Claude exactly what to run: `kaprek council "Review this change: defects, missed requirements, risky assumptions" --diff`, then act on the verdicts or say why not, then finish.
+The Stop hook also checks the uncommitted diff for a Council nudge. The threshold is at least 5 files (including untracked files) or at least 150 changed lines from `git diff --stat HEAD`. The check uses a per-session marker to avoid repeated nudges. Any CLI Council result saved after the session's first ledger start suppresses the nudge, even if it came from another session. Without a recorded start, any existing result suppresses it. The message asks the agent to run `kaprek council "Review this change: defects, missed requirements, risky assumptions" --diff`, act on the verdicts or say why not, then finish.
 
-Unlike the policy engine's block above (JSON on stdout, exit 0), this uses the other block form Claude Code's Stop hooks support: exit code 2 with the reason on stderr. Every condition fails open — no git, git timing out, or anything else going wrong just means the gate does not fire, never that the turn hangs or errors out. Set `KAPREK_COUNCIL_GATE=0` to turn it off.
+When the Council check fires, the hook writes the reason to stderr and exits 2. This requests a block of the Stop event after the tool calls have run. The check fails open on missing git, git errors or an exceeded time budget. It is skipped when `stop_hook_active` is true or too little of the hook's time budget remains. Set `KAPREK_COUNCIL_GATE=0` to turn it off.
 
 ## Posture and hard denials
 
