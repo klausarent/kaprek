@@ -876,7 +876,7 @@ Entries from before this feature (no `runId`, no `cancelledAt`) stay valid recor
 
 ### Standing grants
 
-Answering a question with **Always for this form** mints a standing grant: kaprek stops asking for that one exact call — same tool, and a hash of the *raw* input (before redaction, salted with a per-installation key kept in `grants.salt`), so two calls that differ only in a secret are different forms and ask separately. Matching happens at the moment a question would be raised, in a fixed order: a hard denial is answered first, the posture ceiling is never lifted by a grant, and only then does a grant speak — a grant replaces a question, nothing else.
+Answering a question with **Always for this form** mints a standing grant: kaprek stops asking for that one exact call — same tool, and a hash of the *raw* input (before redaction, salted with a per-installation key kept in `grants.salt`), so two calls that differ only in a secret are different forms and ask separately. Matching happens at the moment a question would be raised, in a fixed order: a hard denial is answered first, the posture ceiling is never lifted by a grant, and only then does a grant speak — a grant replaces a question, nothing else. This applies in chat turns you start inside a mission; trigger runs and relay steps never redeem a grant, and their questions still go to the inbox.
 
 The grant is bound to the authorities you saw when you confirmed it. If the hard-denials list changes, or the posture ceiling **tightens** (a mission dials itself below where you granted), the grant goes stale: it lifts nothing, and you are asked as if it did not exist. If the ceiling **loosens**, the grant does not silently wake up either — its first hit asks one reactivation question, and your answer re-confirms the grant (it acts again) or denies it away (it is discarded). Under a posture of `auto` grants simply sleep: there is no question for them to replace, and there is deliberately no silent fulfilment either.
 
@@ -890,6 +890,8 @@ There is no expiry date. A grant ends when you revoke it (the button in `#/appro
 - **What a shape does NOT capture — read this before using one.** The pattern is syntactic. It does not understand what a tool does with the arguments it ignores: every argument beyond the command head (or beyond the file's directory) is free — `npm test` and `npm publish` are the same shape. A tool whose semantics change between versions (or between missions with different tooling) is not detected. Path containment is checked lexically, not through the filesystem: a symlink under the prefix that points elsewhere would still match. If that is too broad for a tool, use the exact stage — it hashes the whole input and nothing else.
 
 The honest limit is the same one every local gate here has: kaprek runs your CLI with your rights, and a local process that can act as you can call the same tools directly — a standing grant makes *you* less bored, it does not make the machine fence off another process. Against the agent itself the binding is real: different input, changed hard denials, a tightened posture, or a revoked grant all bring the question back.
+
+Both grant stages and answering from a phone, walked through with a made-up mission: [A yes that stays inside one mission](https://github.com/klausarent/kaprek/blob/main/docs/standing-grants-and-phone-answers.md).
 
 ## What leaves your machine
 
