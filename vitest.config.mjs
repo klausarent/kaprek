@@ -11,6 +11,8 @@ const SLOW_FILES = [
   'src/doctor/doctor.test.mjs',
   'src/relay/graph.test.mjs',
   'src/orchestrator/run.test.mjs',
+  // One real child process per turn.
+  'src/orchestrator/turn-env.test.mjs',
   'src/triggers/runner.test.mjs',
   'src/server/server.test.mjs',
   'src/harness/knownTools.test.mjs',

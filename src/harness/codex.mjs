@@ -20,6 +20,7 @@ import { createInterface } from 'node:readline';
 import { ABSOLUTE_MS, ACTIVE_TOTAL_MS, IDLE_MS, TOOL_LEASE_MS, createTurnClocks } from './timeout.mjs';
 import { EFFORT_LEVELS } from './claude-code.mjs';
 import { killTree } from './peers/grok.mjs';
+import { turnEnv } from './turn-env.mjs';
 
 /**
  * kaprek's permissionMode → Codex {approvalPolicy, sandbox}.
@@ -90,6 +91,7 @@ export async function startTurn({
 
   const child = spawnFn('codex', ['app-server'], {
     cwd,
+    env: turnEnv(),
     shell: process.platform === 'win32',
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],

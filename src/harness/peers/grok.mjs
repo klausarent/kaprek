@@ -52,6 +52,7 @@ import {
   parsePeerAnswer,
   registerPeerDriver,
 } from './driver.mjs';
+import { turnEnv } from '../turn-env.mjs';
 
 /**
  * The biggest prompt this driver will hand the CLI, in UTF-8 bytes.
@@ -343,6 +344,7 @@ export async function runGrokTurn({ cwd, prompt, timeoutMs = PEER_TIMEOUT_MS, si
   const result = await new Promise((resolve) => {
     const child = spawnFn(command, args, {
       cwd: cwd ?? process.cwd(),
+      env: turnEnv(env),
       shell: useShell,
       windowsHide: true,
       // Own process group on POSIX so the timeout can take the whole tree.

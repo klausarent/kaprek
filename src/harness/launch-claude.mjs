@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { resolveCli } from './claude-code.mjs';
-import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
+import { chooseSession, bindSessionAccount, HIDDEN_RESUME_RE } from '../accounts/session.mjs';
 import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 
 function pct(v) {
@@ -26,7 +26,7 @@ export async function launchClaude(args, { dataDir, env = process.env, envFile =
   });
   const resumes = values(['--resume', '-r']);
   const ids = values(['--session-id']);
-  if (flags.some((a) => /^-[rc].+/.test(a) || ['--continue', '-c', '--fork-session'].includes(a.split('=')[0])) ||
+  if (flags.some((a) => HIDDEN_RESUME_RE.test(a) || ['--continue', '-c', '--fork-session'].includes(a.split('=')[0])) ||
       resumes.length > 1 || ids.length > 1 || (resumes.length && ids.length) ||
       [...resumes, ...ids].some((id) => !id || id.startsWith('-'))) {
     log('kaprek: Fortsetzung ohne eindeutige Konto-Zuordnung verweigert. `--resume <session-id>` verwenden.');

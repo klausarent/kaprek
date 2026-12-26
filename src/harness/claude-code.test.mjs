@@ -327,7 +327,7 @@ test('A15: a duplicated assistant line re-announcing an open tool_use id does no
   expect(result.warnings.some((w) => w.includes('already-open id'))).toBe(true);
 }, 10000);
 
-test('an env option reaches the spawned CLI; without it the parent env is inherited', async () => {
+test('an env option reaches the spawned CLI, without it the parent env does, and neither carries an API key', async () => {
   const { startTurn } = await import('./claude-code.mjs');
   const { EventEmitter } = await import('node:events');
   const { PassThrough } = await import('node:stream');
@@ -348,8 +348,17 @@ test('an env option reaches the spawned CLI; without it the parent env is inheri
     });
     return child;
   };
-  await startTurn({ cwd: '.', prompt: 'x', spawnFn, env: { KAPREK_ACCOUNT: 'konto2' } });
-  await startTurn({ cwd: '.', prompt: 'x', spawnFn });
+  vi.stubEnv('ANTHROPIC_API_KEY', 'demo-key');
+  vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'demo-bearer');
+  vi.stubEnv('KAPREK_TEST_INHERITED', 'yes');
+  try {
+    await startTurn({ cwd: '.', prompt: 'x', spawnFn, env: { KAPREK_ACCOUNT: 'konto2', ANTHROPIC_API_KEY: 'demo-key' } });
+    await startTurn({ cwd: '.', prompt: 'x', spawnFn });
+  } finally {
+    vi.unstubAllEnvs();
+  }
   expect(calls[0].env).toEqual({ KAPREK_ACCOUNT: 'konto2' });
-  expect('env' in calls[1]).toBe(false);
+  expect(calls[1].env.KAPREK_TEST_INHERITED).toBe('yes');
+  expect(calls[1].env).not.toHaveProperty('ANTHROPIC_API_KEY');
+  expect(calls[1].env).not.toHaveProperty('ANTHROPIC_AUTH_TOKEN');
 });

@@ -139,7 +139,7 @@ describe('kaprek accounts exec', () => {
   const run = (script, extra = {}) =>
     execWithAccount('node', ['agent.js', '--x'], { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn(script), stdin, stdout, log, parentPid: null, ...extra });
 
-  it.each([['--resume', 'unknown'], ['--continue'], ['-r'], ['--fork-session']])('refuses unsafe CLI continuation %j before spawning', async (...args) => {
+  it.each([['--resume', 'unknown'], ['--continue'], ['-r'], ['--fork-session'], ['-pc'], ['-pr', 'unknown']])('refuses unsafe CLI continuation %j before spawning', async (...args) => {
     const code = await execWithAccount('claude', args, { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null });
     expect(code).toBe(5);
     expect(spawned).toBeUndefined();

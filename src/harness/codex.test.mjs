@@ -553,3 +553,16 @@ test('ending the turn goes through killTreeFn, so win32 can kill the whole tree'
   await startTurn({ cwd: 'C:/work', prompt: 'hi', spawnFn: () => child, killTreeFn });
   expect(killed).toEqual([4242]);
 });
+
+test('the codex process gets the parent env without Anthropic API credentials', async () => {
+  vi.stubEnv('ANTHROPIC_API_KEY', 'demo-key');
+  vi.stubEnv('KAPREK_TEST_INHERITED', 'yes');
+  let env;
+  try {
+    await startTurn({ cwd: 'C:/work', prompt: 'hi', spawnFn: (_command, _args, options) => ((env = options.env), happyServer()) });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(env.KAPREK_TEST_INHERITED).toBe('yes');
+  expect(env).not.toHaveProperty('ANTHROPIC_API_KEY');
+});

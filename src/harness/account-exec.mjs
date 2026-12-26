@@ -23,7 +23,7 @@
 //                                      category 'access' → filed auth-error.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
+import { chooseSession, bindSessionAccount, HIDDEN_RESUME_RE } from '../accounts/session.mjs';
 import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
 import { snapshotFromRateLimit } from './probe-account.mjs';
@@ -269,7 +269,7 @@ export async function execWithAccount(command, args, {
   const values = (names) => args.flatMap((arg, i) => names.includes(arg.split('=')[0]) ? [arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1]] : []);
   const resumes = values(['--resume', '-r']);
   const ids = values(['--session-id']);
-  if (args.some((a) => /^-[rc].+/.test(a) || ['--continue', '-c', '--fork-session'].includes(a.split('=')[0])) ||
+  if (args.some((a) => HIDDEN_RESUME_RE.test(a) || ['--continue', '-c', '--fork-session'].includes(a.split('=')[0])) ||
       resumes.length > 1 || ids.length > 1 || (resumes.length && ids.length) ||
       [...resumes, ...ids].some((id) => !id || id.startsWith('-'))) {
     log('kaprek: Fortsetzung ohne eindeutige Konto-Zuordnung verweigert');

@@ -71,7 +71,13 @@ export function probeAccount({ env, cwd, spawnFn = spawnSync, timeoutMs = 60_000
   try {
     return probeIn({ env, cwd, spawnFn, timeoutMs, now, command, useShell, model });
   } finally {
-    if (own) fs.rmSync(cwd, { recursive: true, force: true });
+    if (own) {
+      try {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      } catch {
+        // Windows may still hold the empty folder; a leftover must not cost the reading.
+      }
+    }
   }
 }
 

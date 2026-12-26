@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { accountsPath, loadAccounts, resolveCredential, defaultEnvFile, loginOrgFrom } from './config.mjs';
 import { pickAccount } from './pick.mjs';
 import { probeAccount } from '../harness/probe-account.mjs';
+import { API_CREDENTIALS, withoutVars } from '../harness/turn-env.mjs';
 import { readQuotas, writeQuota, readPid, isAlive, proxyDir } from '../proxy/store.mjs';
 
 const TAG = 'x-kaprek-account';
@@ -58,16 +59,11 @@ export function acquireProbeLock(dataDir, { waitMs = PROBE_LOCK_WAIT_MS, now = D
 }
 
 export function sessionEnv({ base = process.env, account, token, proxyPort, strip = [], platform = process.platform }) {
-  const env = { ...base };
   // An API key or bearer token outranks every subscription credential in
   // Claude Code, and the other accounts' tokens have no business in this
   // session: none of them reach the child.
-  const removed = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', ...strip]);
-  for (const name of Object.keys(env)) {
-    if (removed.has(platform === 'win32' ? name.toUpperCase() : name)) delete env[name];
-  }
+  const env = withoutVars(base, [...API_CREDENTIALS, 'CLAUDE_CODE_OAUTH_TOKEN', ...strip], platform);
   if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
-  else delete env.CLAUDE_CODE_OAUTH_TOKEN;
   const others = String(env.ANTHROPIC_CUSTOM_HEADERS ?? '')
     .split('\n')
     .filter((line) => line.trim() && !line.toLowerCase().startsWith(`${TAG}:`));
@@ -127,6 +123,11 @@ export function refreshStale({ dataDir, env = process.env, envFile = defaultEnvF
   }
   return probed;
 }
+
+// Short flags that continue a session without naming it readably: something
+// attached to -c or -r, or either one bundled behind claude's plain switches
+// (`-pc` is -p -c, `-pr <id>` is -p -r <id>).
+export const HIDDEN_RESUME_RE = /^-(?:[rc].|[phv]+[rc])/;
 
 // A session's account is immutable. Hashing the ID keeps arbitrary CLI IDs
 // out of filesystem paths; only the ID and account name are stored, never credentials.

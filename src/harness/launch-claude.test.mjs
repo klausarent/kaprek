@@ -49,7 +49,7 @@ describe('kaprek claude', () => {
   });
 });
 
-it.each([['--resume', 'unknown'], ['--resume'], ['-r'], ['--continue'], ['-c'], ['-runknown'], ['-cunknown']])('refuses an unbound or ambiguous continuation: %j', async (...args) => {
+it.each([['--resume', 'unknown'], ['--resume'], ['-r'], ['--continue'], ['-c'], ['-runknown'], ['-cunknown'], ['-pc'], ['-pr', 'unknown'], ['-prunknown']])('refuses an unbound or ambiguous continuation: %j', async (...args) => {
   const code = await launchClaude(args, { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(), log });
   expect(code).toBe(5);
   expect(spawned).toBeNull();
