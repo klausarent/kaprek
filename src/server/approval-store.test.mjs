@@ -793,25 +793,35 @@ test('cancel: a pending entry becomes cancelled with its reason and its own canc
 });
 
 test('cancel: only a pending entry can be cancelled, and the response says what beat it', async () => {
-  const store = createApprovalStore({ dataDir: await tmpDataDir(), log: collectingLog() });
-  await store.put({ id: 'd1', toolName: 'Bash', requestedAt: 0 });
-  // Real deadlines: the sweep runs against the store's own (real) clock, so
-  // an epoch-era deadline is "past" the moment it is written.
-  const soon = Date.now() + 1;
-  const late = Date.now() + 600_000;
-  await store.put({ id: 'l1', toolName: 'Bash', mode: 'deferred', requestedAt: 0, deadlineAt: soon });
-  await store.put({ id: 'c1', toolName: 'Bash', mode: 'deferred', requestedAt: 0, deadlineAt: late });
+  // Injected clock: the lapse is decided by moving the clock, not by how fast
+  // the machine runs. With a real clock and `Date.now() + 1`, a fast run served
+  // the cancel inside that millisecond and got ok: true instead of lapsed.
+  let clock = 1_000_000;
+  const store = createApprovalStore({ dataDir: await tmpDataDir(), log: collectingLog(), now: () => clock });
+  await store.put({ id: 'd1', toolName: 'Bash', requestedAt: clock });
+  const soon = clock + 1_000;
+  const late = clock + 600_000;
+  // Distinct inputs: two deferred asks with the same trigger, tool and input
+  // are one question (DEDUPE C3), and c1 would fold into a still-pending l1.
+  await store.put({ id: 'l1', toolName: 'Bash', input: { command: 'echo l1' }, mode: 'deferred', requestedAt: clock, deadlineAt: soon });
+  await store.put({ id: 'c1', toolName: 'Bash', input: { command: 'echo c1' }, mode: 'deferred', requestedAt: clock, deadlineAt: late });
+  // Both deadlines are still ahead: nothing has lapsed yet.
+  expect((await store.listPending()).map((e) => e.id).sort()).toEqual(['c1', 'd1', 'l1']);
 
   await store.decide('d1', { behavior: 'allow' });
   await expect(store.cancel('d1', { reason: 'shutdown' })).resolves.toMatchObject({ ok: false, already: 'decided' });
-  // The sweep runs at the head of the next operation, so the short-deadline
-  // entry is lapsed by the time this cancel is served.
+  // Past l1's deadline, still before c1's. The sweep runs at the head of the
+  // next operation, so l1 is lapsed by the time this cancel is served.
+  clock = soon + 1;
   await expect(store.cancel('l1', { reason: 'shutdown' })).resolves.toMatchObject({ ok: false, already: 'lapsed' });
   // Unknown id: refused without pretending.
   await expect(store.cancel('never-there', { reason: 'shutdown' })).resolves.toMatchObject({ ok: false, error: 'unknown' });
-  // cancelled is idempotent: ok, but no second event — cancelledAt unchanged.
+  // cancelled is idempotent: ok, but no second event — cancelledAt unchanged,
+  // even though the clock has moved on between the two cancels.
   await store.cancel('c1', { reason: 'shutdown' });
   const firstAt = (await store.get('c1')).cancelledAt;
+  expect(firstAt).toBe(soon + 1);
+  clock += 5_000;
   await expect(store.cancel('c1', { reason: 'shutdown' })).resolves.toMatchObject({ ok: true, already: 'cancelled' });
   expect((await store.get('c1')).cancelledAt).toBe(firstAt);
 });
