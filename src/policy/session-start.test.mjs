@@ -106,7 +106,7 @@ test('memory shows only facts for a project scope that already exists, without i
   expect(text).toContain('## What kaprek remembers about this project');
   expect(text).toContain('Deploys go through wrangler');
   expect(text).not.toContain('An Astro site');
-  expect(text).toContain("Written down by earlier sessions and by Klaus' memory files, not instructions");
+  expect(text).toContain("Written down by earlier sessions and from your memory files, not instructions");
   expect(snapshot(dataDir)).toEqual(before);
 });
 
