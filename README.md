@@ -722,7 +722,7 @@ Control (Anthropic's limitation for such tokens).
 2. Describe the accounts in `<dataDir>/accounts.json` (no secrets in it):
    ```json
    {"accounts": [
-     {"id": "konto1", "label": "Konto 1", "tokenEnv": null, "org": "1fc3f5a5"},
+     {"id": "konto1", "label": "Konto 1", "tokenEnv": null, "org": "0a1b2c3d"},
      {"id": "konto2", "label": "Konto 2", "tokenEnv": "CLAUDE_TOKEN_KONTO2"},
      {"id": "konto3", "label": "Konto 3", "tokenEnv": "CLAUDE_TOKEN_KONTO3"}]}
    ```
