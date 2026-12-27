@@ -10,10 +10,15 @@
 // no output at all. Like hook-stop.mjs this script must NEVER exit non-zero
 // and must NEVER hang — a session start is not allowed to wait on kaprek —
 // so every path is wrapped, and a self-timeout forces a clean exit.
+//
+// /clear and /branch give the running conversation a new session ID that
+// `kaprek claude` never sees. This hook is where kaprek learns of it, so it
+// also notes the account for that ID (see bindFollowUpSession).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSessionStartContext } from './session-start.mjs';
 import { getAppDir } from '../lib/appdir.mjs';
+import { bindFollowUpSession } from '../accounts/session.mjs';
 import { appendSessionEvent } from '../ledger/sessions.mjs';
 import { ensureServerRunning } from '../server/ensure.mjs';
 import { syncMemoryDir } from '../memory/sync.mjs';
@@ -21,6 +26,11 @@ import { writeContextState } from './prompt-context-state.mjs';
 
 /** Sources where the session actually starts fresh context for a person to read — not a compaction or a fork mid-conversation, where re-syncing buys nothing. */
 const SYNC_SOURCES = ['startup', 'resume', 'clear'];
+
+// Same process, new session ID. `fork` is what /branch and --fork-session
+// report. Not `resume`: the /resume picker may have switched to a session of
+// another account.
+const FOLLOW_UP_SOURCES = ['clear', 'fork'];
 
 const SELF_TIMEOUT_MS = 3000;
 // A fresh terminal opening (startup) or reattaching to one (resume) is a
@@ -55,6 +65,14 @@ async function main() {
   if (!cwd) return;
 
   const dataDir = getAppDir();
+  if (FOLLOW_UP_SOURCES.includes(input?.source) && typeof input?.session_id === 'string') {
+    try {
+      bindFollowUpSession(dataDir, input.session_id);
+    } catch {
+      // Without a note, a later resume through kaprek refuses instead of
+      // moving the session to another account.
+    }
+  }
   try {
     if (typeof input?.session_id === 'string') appendSessionEvent(dataDir, { type: 'start', sessionId: input.session_id, cwd, transcriptPath: input?.transcript_path ?? null });
   } catch {

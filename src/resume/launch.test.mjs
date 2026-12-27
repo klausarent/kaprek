@@ -37,7 +37,7 @@ describe('buildResumeStart', () => {
   const session = { engine: 'claude', id: 'demo-session', cwd: 'C:\\p' };
   const inherited = {
     PATH: 'x', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 'a', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDE_TOKEN_DEMO: 't', CLAUDE_CODE_CHILD_SESSION: '1',
-    KAPREK_ACCOUNT: 'demo-b', ANTHROPIC_BASE_URL: 'http://127.0.0.1:1', ANTHROPIC_CUSTOM_HEADERS: 'x-kaprek-account: demo-b',
+    KAPREK_ACCOUNT: 'demo-b', KAPREK_ACCOUNT_IDENTITY: '{"kind":"token"}', ANTHROPIC_BASE_URL: 'http://127.0.0.1:1', ANTHROPIC_CUSTOM_HEADERS: 'x-kaprek-account: demo-b',
   };
   const claude = PATHS.claude;
   let dataDir;

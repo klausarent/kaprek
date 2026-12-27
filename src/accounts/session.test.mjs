@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sessionEnv, chooseSession, bindSessionAccount, hasSessionBinding, sessionAccount, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
+import { sessionEnv, chooseSession, bindFollowUpSession, bindSessionAccount, hasSessionBinding, sessionAccount, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
 import { accountsPath } from './config.mjs';
 import { writeQuota, writePid, proxyDir } from '../proxy/store.mjs';
 
@@ -187,6 +187,46 @@ describe('chooseSession', () => {
     const probed = refreshStale({ dataDir, env: {}, envFile: null, now, probeFn: () => null });
     expect(probed).toEqual([{ id: 'konto1', result: 'none' }]);
     expect(chooseSession({ dataDir, env: {}, envFile: null, now }).pick.load).toEqual({ fiveHour: 40, sevenDay: null });
+  });
+});
+
+describe('bindFollowUpSession', () => {
+  const ORG = 'aaaa1111-0000-4000-8000-000000000000';
+  let dataDir;
+  beforeEach(() => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-followup-'));
+    fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo', org: 'aaaa1111', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+  });
+  const at = (loginOrg) => ({ dataDir, env: { CLAUDE_TOKEN_DEMO: 'demo-secret' }, envFile: null, loginOrg });
+
+  it.each([['its /login', ORG, 'bbbb2222-0000'], ['its token', 'bbbb2222-0000', ORG]])('notes the account and the sign-in of a session started on %s', (_, started, later) => {
+    const { env } = chooseSession(at(started));
+    expect(env.KAPREK_ACCOUNT_IDENTITY).not.toContain('demo-secret');
+    expect(bindFollowUpSession(dataDir, 'demo-next', { env })).toBe(true);
+    expect(sessionAccount(dataDir, 'demo-next')).toBe('demo');
+    for (const org of [started, later]) expect(chooseSession({ ...at(org), sessionId: 'demo-next' }).env).toMatchObject({ KAPREK_ACCOUNT: 'demo' });
+  });
+
+  it('leaves an earlier note as it is', () => {
+    bindSessionAccount(dataDir, 'demo-next', 'someone-else', { kind: 'token' });
+    expect(() => bindFollowUpSession(dataDir, 'demo-next', { env: chooseSession(at(ORG)).env })).toThrow(/cannot change/);
+    expect(sessionAccount(dataDir, 'demo-next')).toBe('someone-else');
+  });
+
+  it('notes nothing without accounts.json or in a session kaprek did not start on an account', () => {
+    const { env } = chooseSession(at(ORG));
+    expect(bindFollowUpSession(dataDir, 'demo-plain', { env: {} })).toBe(false);
+    expect(bindFollowUpSession(dataDir, 'demo-plain', { env: { KAPREK_ACCOUNT: 'demo' } })).toBe(false);
+    expect(bindFollowUpSession(dataDir, 'demo-plain', { env: { ...env, KAPREK_ACCOUNT_IDENTITY: '{}' } })).toBe(false);
+    fs.unlinkSync(accountsPath(dataDir));
+    expect(bindFollowUpSession(dataDir, 'demo-plain', { env })).toBe(false);
+    expect(hasSessionBinding(dataDir, 'demo-plain')).toBe(false);
+  });
+
+  it('the sign-in of the session kaprek was started from does not leak into the next one', () => {
+    const base = { KAPREK_ACCOUNT: 'other', KAPREK_ACCOUNT_IDENTITY: '{"kind":"login","org":"bbbb2222-0000"}' };
+    fs.unlinkSync(accountsPath(dataDir));
+    expect(chooseSession({ dataDir, env: base, envFile: null, loginOrg: ORG }).env).not.toHaveProperty('KAPREK_ACCOUNT_IDENTITY');
   });
 });
 

@@ -197,7 +197,7 @@ export function buildResumeArgs(session, { skip = true } = {}) {
 // The proxy route and the tag of the account `kaprek claude` picked for the
 // session this process was started from. Without the tag, a base URL is the
 // person's own setting.
-const ACCOUNT_ROUTE = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'KAPREK_ACCOUNT'];
+const ACCOUNT_ROUTE = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'KAPREK_ACCOUNT', 'KAPREK_ACCOUNT_IDENTITY'];
 
 /**
  * Environment and script lines for a tab without `names` and without another

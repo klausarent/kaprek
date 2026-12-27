@@ -14,6 +14,9 @@ import { API_CREDENTIALS, withoutVars } from '../harness/turn-env.mjs';
 import { readQuotas, writeQuota, readPid, isAlive, proxyDir } from '../proxy/store.mjs';
 
 const TAG = 'x-kaprek-account';
+// Kind and organization of the sign-in a session started with, never a token.
+// The SessionStart hook reads it to note a session Claude Code opened itself.
+const IDENTITY_VAR = 'KAPREK_ACCOUNT_IDENTITY';
 // Paperclip starts dozens of runs at once through `kaprek accounts exec
 // --probe`: one of them probes, the others wait for its readings instead of
 // probing the same accounts again. A lock older than this is a crashed prober.
@@ -58,11 +61,11 @@ export function acquireProbeLock(dataDir, { waitMs = PROBE_LOCK_WAIT_MS, now = D
   }
 }
 
-export function sessionEnv({ base = process.env, account, token, proxyPort, strip = [], platform = process.platform }) {
+export function sessionEnv({ base = process.env, account, token, proxyPort, strip = [], identity = null, platform = process.platform }) {
   // An API key or bearer token outranks every subscription credential in
   // Claude Code, and the other accounts' tokens have no business in this
   // session: none of them reach the child.
-  const env = withoutVars(base, [...API_CREDENTIALS, 'CLAUDE_CODE_OAUTH_TOKEN', ...strip], platform);
+  const env = withoutVars(base, [...API_CREDENTIALS, 'CLAUDE_CODE_OAUTH_TOKEN', IDENTITY_VAR, ...strip], platform);
   if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
   const others = String(env.ANTHROPIC_CUSTOM_HEADERS ?? '')
     .split('\n')
@@ -70,6 +73,7 @@ export function sessionEnv({ base = process.env, account, token, proxyPort, stri
   env.ANTHROPIC_CUSTOM_HEADERS = [...others, `${TAG}: ${account.id}`].join('\n');
   if (proxyPort && !env.ANTHROPIC_BASE_URL) env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${proxyPort}`;
   env.KAPREK_ACCOUNT = account.id;
+  if (identity) env[IDENTITY_VAR] = JSON.stringify(identity);
   return env;
 }
 
@@ -183,6 +187,21 @@ export function bindSessionAccount(dataDir, sessionId, accountId, identity) {
 }
 
 /**
+ * Note the account of a session Claude Code opened itself. After /clear and
+ * /branch the same process goes on under a new session ID, so the new session
+ * is on the account the process was started with. `env` is the environment of
+ * the SessionStart hook, which Claude Code hands down. Without accounts.json,
+ * or in a session kaprek did not start, there is nothing to note.
+ */
+export function bindFollowUpSession(dataDir, sessionId, { env = process.env } = {}) {
+  if (!env.KAPREK_ACCOUNT || !env[IDENTITY_VAR] || !fs.existsSync(accountsPath(dataDir))) return false;
+  const { kind, org } = JSON.parse(env[IDENTITY_VAR]);
+  if (!['login', 'token'].includes(kind)) return false;
+  bindSessionAccount(dataDir, sessionId, env.KAPREK_ACCOUNT, { kind, ...(org ? { org } : {}) });
+  return true;
+}
+
+/**
  * Load accounts, check credentials, read the windows (fresh ones with `probe`), pick, and build the env.
  * `identity` is null without accounts.json: there is one account, the /login,
  * and callers note nothing about the session.
@@ -219,6 +238,7 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   const pid = readPid(dataDir);
   const proxyPort = pid && isAlive(pid.pid) ? pid.port : null;
   const strip = [...new Set([...stripEnv, ...accounts.map((a) => a.tokenEnv).filter(Boolean)])];
-  const sessionEnvironment = pick.account ? sessionEnv({ base: env, account: pick.account, token: tokens.get(pick.account.id), proxyPort, strip }) : null;
-  return { pick, env: sessionEnvironment, identity: pick.account && !single ? identityFor(pick.account) : null, unusable, proxyPort, probed };
+  const identity = pick.account && !single ? identityFor(pick.account) : null;
+  const sessionEnvironment = pick.account ? sessionEnv({ base: env, account: pick.account, token: tokens.get(pick.account.id), proxyPort, strip, identity }) : null;
+  return { pick, env: sessionEnvironment, identity, unusable, proxyPort, probed };
 }
