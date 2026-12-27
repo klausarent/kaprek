@@ -382,7 +382,7 @@ async function main() {
       dataDir,
       peersFor,
       snapshotFiles,
-      consultPeers: (args) => consultPeers({ ...args, askPeer: makeAskPeer({ timeoutMs: PEER_TURN_TIMEOUT_MS }), timeoutMs: PEER_TURN_TIMEOUT_MS }),
+      consultPeers: (args) => consultPeers({ ...args, askPeer: makeAskPeer({ timeoutMs: PEER_TURN_TIMEOUT_MS, dataDir }), timeoutMs: PEER_TURN_TIMEOUT_MS }),
       exec: gitExec,
     });
     return;
@@ -440,7 +440,7 @@ async function main() {
     setResumeCacheDir(path.join(dataDir, 'resume-cache'));
     process.exitCode = await runResumeCommand(argv.slice(1), {
       scanAll: (opts) => scanResumeSessions({ ...opts, dataDir }),
-      resumeSession: (session, opts) => launchResumeSession(session, { ...opts, launchDir: path.join(dataDir, 'resume-cache', 'launch') }),
+      resumeSession: (session, opts) => launchResumeSession(session, { ...opts, dataDir, launchDir: path.join(dataDir, 'resume-cache', 'launch') }),
     });
     return;
   }

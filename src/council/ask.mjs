@@ -13,6 +13,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { accountsPath, loadAccounts } from '../accounts/config.mjs';
+import { bindSessionAccount, chooseSession } from '../accounts/session.mjs';
 import { getEngine } from '../harness/registry.mjs';
 import { getPeerDriver } from '../harness/peers/driver.mjs';
 import '../harness/peers/grok.mjs'; // registers the grok driver
@@ -68,13 +70,16 @@ const VERDICT_SCHEMA = {
  * reads it to trim the package for that peer alone (grok offloads anything
  * bigger into a file it cannot read back — see GROK_MAX_PROMPT_BYTES).
  *
+ * With `dataDir`, a Claude peer runs on one account from accounts.json like
+ * any other new session, and no other peer sees a token of those accounts.
+ *
  * @returns {(peerId: string, prompt: string, opts: {signal: AbortSignal}) => Promise<string>}
  */
-export function makeAskPeer({ timeoutMs } = {}) {
+export function makeAskPeer({ timeoutMs, dataDir } = {}) {
   async function askPeer(peerId, prompt, { signal } = {}) {
     const scratchCwd = makeScratchDir();
     try {
-      return await askInScratch({ peerId, prompt, signal, timeoutMs, cwd: scratchCwd });
+      return await askInScratch({ peerId, prompt, signal, timeoutMs, dataDir, cwd: scratchCwd });
     } finally {
       try {
         fs.rmSync(scratchCwd, { recursive: true, force: true });
@@ -90,13 +95,15 @@ export function makeAskPeer({ timeoutMs } = {}) {
   return askPeer;
 }
 
-async function askInScratch({ peerId, prompt, signal, timeoutMs, cwd }) {
+async function askInScratch({ peerId, prompt, signal, timeoutMs, dataDir, cwd }) {
+  const tokenVars = dataDir ? loadAccounts(dataDir).stripEnv : [];
   const driver = getPeerDriver(peerId);
   if (driver) {
     const result = await driver.runTurn({
       cwd,
       prompt,
       signal,
+      tokenVars,
       ...(timeoutMs ? { timeoutMs } : {}),
       // No tools: with snapshots in the prompt there is nothing left to
       // read, and a text-only turn is the same contract the relay already
@@ -115,10 +122,14 @@ async function askInScratch({ peerId, prompt, signal, timeoutMs, cwd }) {
   const engine = getEngine(peerId);
   if (!engine) throw new Error(`no such peer: ${peerId}`);
 
+  const account = peerId === 'claude-code' && dataDir && fs.existsSync(accountsPath(dataDir)) ? chooseSession({ dataDir }) : null;
+  if (account && !account.env) throw new Error('no Claude account has room left (see `kaprek accounts`)');
+
   let text = '';
   const turn = await engine.startTurn({
     cwd,
     prompt,
+    ...(account ? { env: account.env } : { tokenVars }),
     // 'plan' remains as the WRITE barrier: claude's plan mode refuses
     // edits itself, and codex maps this to a read-only SANDBOX (see
     // codex.mjs's mapPermissionMode) — an OS-level guarantee rather than
@@ -140,6 +151,13 @@ async function askInScratch({ peerId, prompt, signal, timeoutMs, cwd }) {
     toolLeaseMs: PEER_IDLE_MS,
     timeoutMs: timeoutMs ?? undefined,
   });
+  if (account && turn?.sessionId) {
+    try {
+      bindSessionAccount(dataDir, turn.sessionId, account.pick.account.id, account.identity);
+    } catch {
+      // Without the note nobody can continue this session; its answer counts.
+    }
+  }
   if (turn?.error) throw new Error(turn.error.message);
   // A turn that ended any other way than by finishing produced whatever
   // text it managed before it stopped. Saying "the peer answered with

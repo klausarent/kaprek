@@ -1,10 +1,12 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildResumeArgs, buildClaudeCommand, buildCodexCommand, buildGrokCommand, buildKimiCommand, resumeSession, PATHS, psQuote, buildScript, tabEnv, openTab, SESSION_ENV_MARKERS } from './launch.mjs';
+import { buildResumeArgs, buildResumeStart, buildClaudeCommand, buildCodexCommand, buildGrokCommand, buildKimiCommand, resumeSession, PATHS, psQuote, buildScript, tabEnv, openTab, SESSION_ENV_MARKERS } from './launch.mjs';
+
+import { bindSessionAccount } from '../accounts/session.mjs';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal();
@@ -31,7 +33,89 @@ describe('buildResumeArgs', () => {
   });
 });
 
+describe('buildResumeStart', () => {
+  const session = { engine: 'claude', id: 'demo-session', cwd: 'C:\\p' };
+  const inherited = {
+    PATH: 'x', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 'a', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDE_TOKEN_DEMO: 't', CLAUDE_CODE_CHILD_SESSION: '1',
+    KAPREK_ACCOUNT: 'demo-b', ANTHROPIC_BASE_URL: 'http://127.0.0.1:1', ANTHROPIC_CUSTOM_HEADERS: 'x-kaprek-account: demo-b',
+  };
+  const claude = PATHS.claude;
+  let dataDir;
+  beforeEach(() => {
+    PATHS.claude = 'C:\\bin\\claude.exe';
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-resume-'));
+  });
+  afterEach(() => { PATHS.claude = claude; });
+  const withAccounts = () => fs.writeFileSync(path.join(dataDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+
+  it('opens a session with a noted account through `kaprek claude`, which picks that account', () => {
+    withAccounts();
+    bindSessionAccount(dataDir, session.id, 'demo-a', { kind: 'token' });
+    const r = buildResumeStart(session, { dataDir, env: inherited });
+    expect(r.exe).toBe(process.execPath);
+    expect(r.args).toEqual([expect.stringMatching(/[\\/]bin[\\/]cli\.mjs$/), 'claude', '--dangerously-skip-permissions', '--resume', 'demo-session']);
+    expect(fs.existsSync(r.args[0])).toBe(true);
+    expect(r.preamble).toContain(`$env:KAPREK_DATA_DIR = ${psQuote(dataDir)}`);
+    // kaprek claude needs the token variables to find the account's token.
+    expect(r.env).toEqual({ PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDE_TOKEN_DEMO: 't' });
+  });
+
+  it('still goes through `kaprek claude` when accounts.json is gone: that refuses, plain claude would not', () => {
+    bindSessionAccount(dataDir, session.id, 'demo-a', { kind: 'token' });
+    expect(buildResumeStart(session, { dataDir, env: {} }).args).toContain('claude');
+  });
+
+  it('opens a session without a noted account on the /login, without any inherited credential', () => {
+    withAccounts();
+    const r = buildResumeStart(session, { dataDir, env: inherited });
+    expect(r).toMatchObject({ exe: 'C:\\bin\\claude.exe', args: ['--dangerously-skip-permissions', '--resume', 'demo-session'], env: { PATH: 'x' } });
+    expect(Object.keys(r.env)).toEqual(['PATH']);
+    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_TOKEN_DEMO']) expect(r.preamble[0]).toContain(`'Env:${name}'`);
+  });
+
+  it('without accounts.json keeps the person\'s own setup token and base URL, but no API key', () => {
+    const env = { PATH: 'x', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_BASE_URL: 'https://proxy.example' };
+    const r = buildResumeStart(session, { dataDir, env });
+    expect(r.env).toEqual({ PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_BASE_URL: 'https://proxy.example' });
+    expect(r.preamble.join('\n')).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+  });
+
+  it('gives the other engines no Claude credential', () => {
+    withAccounts();
+    for (const engine of ['codex', 'grok', 'kimi']) {
+      const r = buildResumeStart({ ...session, engine }, { dataDir, env: inherited });
+      expect(r.args).toContain('demo-session');
+      expect(r.env).toEqual({ PATH: 'x' });
+    }
+  });
+});
+
 describe('resumeSession', () => {
+  it('writes the account route into the start script and the environment of the tab', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-resume-'));
+    const claude = PATHS.claude;
+    PATHS.claude = 'C:\\bin\\claude.exe';
+    vi.stubEnv('ANTHROPIC_API_KEY', 'demo-key');
+    bindSessionAccount(dataDir, 'demo-session', 'demo-a', { kind: 'token' });
+    const child = new EventEmitter();
+    child.unref = () => {};
+    spawn.mockImplementationOnce(() => { queueMicrotask(() => child.emit('spawn')); return child; });
+    try {
+      const launchDir = path.join(dataDir, 'launch');
+      expect(await resumeSession({ engine: 'claude', id: 'demo-session', cwd: dataDir }, { dataDir, launchDir })).toMatchObject({ ok: true });
+      expect(spawn.mock.lastCall[2].env).not.toHaveProperty('ANTHROPIC_API_KEY');
+      const script = fs.readFileSync(path.join(launchDir, fs.readdirSync(launchDir)[0]), 'utf8');
+      expect(script).toContain(`& ${psQuote(process.execPath)} `);
+      expect(script).toContain("'claude' '--dangerously-skip-permissions' '--resume' 'demo-session'");
+      expect(script).toContain("'Env:ANTHROPIC_API_KEY'");
+      expect(script).toContain('$env:KAPREK_DATA_DIR = ');
+    } finally {
+      PATHS.claude = claude;
+      vi.unstubAllEnvs();
+      spawn.mockClear();
+    }
+  });
+
   it('reports a missing CLI instead of opening an empty tab', async () => {
     const original = PATHS.claude;
     PATHS.claude = '';

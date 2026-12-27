@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sessionEnv, chooseSession, bindSessionAccount, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
+import { sessionEnv, chooseSession, bindSessionAccount, sessionAccount, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
 import { accountsPath } from './config.mjs';
 import { writeQuota, writePid, proxyDir } from '../proxy/store.mjs';
 
@@ -55,6 +55,75 @@ describe('chooseSession', () => {
     expect(() => chooseSession({ ...options, sessionId: 'legacy' })).toThrow(/identity/i);
     const unknown = chooseSession({ ...options, loginOrg: null });
     expect(() => bindSessionAccount(dataDir, 'unknown', 'konto1', unknown.identity)).toThrow(/identity/i);
+  });
+
+  describe('an account with org and tokenEnv', () => {
+    const ORG = 'aaaa1111-0000-4000-8000-000000000000';
+    const OTHER = 'bbbb2222-0000-4000-8000-000000000000';
+    const withToken = { CLAUDE_TOKEN_DEMO: 'tok' };
+    const at = (loginOrg, env = withToken) => ({ dataDir, env, envFile: null, loginOrg });
+    beforeEach(() => {
+      fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo', org: 'aaaa1111', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+    });
+    const start = (options) => {
+      const s = chooseSession(options);
+      bindSessionAccount(dataDir, 'demo-session', s.pick.account.id, s.identity);
+      return s;
+    };
+
+    it('continues a session from its /login on the token after a /login elsewhere, and back', () => {
+      expect(start(at(ORG)).env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+      const away = chooseSession({ ...at(OTHER), sessionId: 'demo-session' });
+      expect(away.env).toMatchObject({ KAPREK_ACCOUNT: 'demo', CLAUDE_CODE_OAUTH_TOKEN: 'tok' });
+      const back = chooseSession({ ...at(ORG), sessionId: 'demo-session' });
+      expect(back.env).toMatchObject({ KAPREK_ACCOUNT: 'demo' });
+      expect(back.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    });
+
+    it('continues a session from its token on the /login of the same organization', () => {
+      expect(start(at(OTHER)).env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
+      expect(chooseSession({ ...at(ORG), sessionId: 'demo-session' }).env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    });
+
+    it('files the same account again from either side, and nothing else', () => {
+      const login = start(at(ORG));
+      const token = chooseSession(at(OTHER));
+      expect(() => bindSessionAccount(dataDir, 'demo-session', 'demo', token.identity)).not.toThrow();
+      expect(() => bindSessionAccount(dataDir, 'demo-session', 'demo', login.identity)).not.toThrow();
+      expect(() => bindSessionAccount(dataDir, 'demo-session', 'demo', { kind: 'login', org: OTHER })).toThrow(/identity/i);
+      expect(() => bindSessionAccount(dataDir, 'demo-session', 'demo', { kind: 'token', org: 'bbbb2222' })).toThrow(/identity/i);
+      expect(() => bindSessionAccount(dataDir, 'demo-session', 'someone-else', token.identity)).toThrow(/account/i);
+      expect(sessionAccount(dataDir, 'demo-session')).toBe('demo');
+    });
+
+    it('refuses without the token, and names the variable', () => {
+      start(at(ORG));
+      expect(() => chooseSession({ ...at(OTHER, {}), sessionId: 'demo-session' })).toThrow(/account demo.*token \(CLAUDE_TOKEN_DEMO\) is missing/);
+    });
+
+    it('refuses once the account id stands for another organization, on the token as on the /login', () => {
+      start(at(ORG));
+      fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo', org: 'bbbb2222', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+      for (const org of [ORG, OTHER]) expect(() => chooseSession({ ...at(org), sessionId: 'demo-session' })).toThrow(/not the one the session started on/);
+    });
+
+    it('a token without an organization cannot take over a session from a /login', () => {
+      start(at(ORG));
+      fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+      expect(() => chooseSession({ ...at(OTHER), sessionId: 'demo-session' })).toThrow(/identity/i);
+    });
+  });
+
+  it('says why a session cannot go on', () => {
+    fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo-login', org: 'aaaa1111' }, { id: 'demo-any' }] }));
+    const at = (loginOrg) => ({ dataDir, env: {}, envFile: null, loginOrg });
+    bindSessionAccount(dataDir, 's-login', 'demo-login', { kind: 'login', org: 'aaaa1111-0000' });
+    bindSessionAccount(dataDir, 's-any', 'demo-any', { kind: 'login', org: 'aaaa1111-0000' });
+    bindSessionAccount(dataDir, 's-gone', 'demo-gone', { kind: 'token' });
+    expect(() => chooseSession({ ...at('bbbb2222-0000'), sessionId: 's-login' })).toThrow(/account demo-login.*not logged in to its organization/);
+    expect(() => chooseSession({ ...at('bbbb2222-0000'), sessionId: 's-any' })).toThrow(/not the one the session started on/);
+    expect(() => chooseSession({ ...at(null), sessionId: 's-any' })).toThrow(/organization of the \/login on this machine is unknown/);
+    expect(() => chooseSession({ ...at('aaaa1111-0000'), sessionId: 's-gone' })).toThrow(/no longer in accounts\.json/);
   });
 
   it('picks the emptiest usable account and builds its env; accounts without token are skipped', () => {

@@ -701,7 +701,8 @@ export async function runTurn({
     }
     turnResult = await harness.startTurn({
       cwd,
-      ...(accountEnv ? { env: accountEnv } : {}),
+      // Any engine but Claude keeps these variables from its child process.
+      ...(accountEnv ? { env: accountEnv } : { tokenVars: loadAccounts(dataDir).stripEnv }),
       prompt: text,
       sessionId: priorSessionId,
       permissionMode: effectivePermissionMode,

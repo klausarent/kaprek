@@ -52,7 +52,7 @@ import {
   parsePeerAnswer,
   registerPeerDriver,
 } from './driver.mjs';
-import { turnEnv } from '../turn-env.mjs';
+import { foreignEnv } from '../turn-env.mjs';
 
 /**
  * The biggest prompt this driver will hand the CLI, in UTF-8 bytes.
@@ -310,7 +310,7 @@ export function killTree(child, { spawnFn = spawn } = {}) {
  * the tree, and stdout past the cap ends the turn instead of growing until
  * the process runs out of memory.
  */
-export async function runGrokTurn({ cwd, prompt, timeoutMs = PEER_TIMEOUT_MS, signal, logDir = null, spawnFn = spawn, env = process.env, maxTurns, tools, schema, validate = true } = {}) {
+export async function runGrokTurn({ cwd, prompt, timeoutMs = PEER_TIMEOUT_MS, signal, logDir = null, spawnFn = spawn, env = process.env, tokenVars = [], maxTurns, tools, schema, validate = true } = {}) {
   if (typeof prompt !== 'string' || prompt.trim().length === 0) throw new Error('a peer turn needs a prompt');
   // Refused here, not left to the CLI: above the threshold grok offloads the
   // prompt into a file it cannot read back and the turn dies as "max turns
@@ -344,7 +344,7 @@ export async function runGrokTurn({ cwd, prompt, timeoutMs = PEER_TIMEOUT_MS, si
   const result = await new Promise((resolve) => {
     const child = spawnFn(command, args, {
       cwd: cwd ?? process.cwd(),
-      env: turnEnv(env),
+      env: foreignEnv(env, tokenVars),
       shell: useShell,
       windowsHide: true,
       // Own process group on POSIX so the timeout can take the whole tree.

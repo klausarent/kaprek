@@ -33,8 +33,9 @@ tokenEnv null = the /login account; otherwise the variable (environment or
 binds a /login account to one organization, for a data dir shared between
 machines logged in to different accounts. --probe measures stale accounts
 with one tiny haiku turn each before answering. exec starts the command on
-the picked account (on the /login when none is free) and files the rate
-limits and limit failures it reports.`;
+the picked account and files the rate limits and limit failures it reports.
+It starts nothing when every account is full (exit 4), or when no account is
+usable or a session to continue belongs to another one (exit 5).`;
 
 function pct(v) {
   return v === null || v === undefined ? '–' : `${v} %`;

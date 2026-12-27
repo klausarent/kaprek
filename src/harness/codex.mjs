@@ -20,7 +20,7 @@ import { createInterface } from 'node:readline';
 import { ABSOLUTE_MS, ACTIVE_TOTAL_MS, IDLE_MS, TOOL_LEASE_MS, createTurnClocks } from './timeout.mjs';
 import { EFFORT_LEVELS } from './claude-code.mjs';
 import { killTree } from './peers/grok.mjs';
-import { turnEnv } from './turn-env.mjs';
+import { foreignEnv } from './turn-env.mjs';
 
 /**
  * kaprek's permissionMode → Codex {approvalPolicy, sandbox}.
@@ -69,6 +69,8 @@ export async function startTurn({
   onEvent = () => {},
   onApprovalRequest,
   signal,
+  // Token variables named in accounts.json: Claude's, none of codex's business.
+  tokenVars = [],
   spawnFn = spawn,
   // Real spawn → real tree kill. An injected spawnFn (tests) gets a plain
   // child.kill() so a fake pid never reaches taskkill.
@@ -91,7 +93,7 @@ export async function startTurn({
 
   const child = spawnFn('codex', ['app-server'], {
     cwd,
-    env: turnEnv(),
+    env: foreignEnv(process.env, tokenVars),
     shell: process.platform === 'win32',
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],

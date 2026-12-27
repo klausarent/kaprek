@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -162,6 +162,20 @@ describe('startHandovers', () => {
     const sw = currentSwitch(readHandovers(dataDir));
     expect(sw.handovers.map((h) => h.status)).toEqual(['spawned', 'spawned']);
     expect(sw.handovers[0].attempts[0]).toMatchObject({ account: 'login', skip: true, startFile });
+  });
+
+  it('keeps the token variables of accounts.json out of a tab on the /login', async () => {
+    fs.writeFileSync(path.join(dataDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+    const { switchId } = seed(1);
+    const { deps, opened } = fakes();
+    vi.stubEnv('CLAUDE_TOKEN_DEMO', 'demo');
+    try {
+      await startHandovers({ dataDir, switchId }, deps);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(opened[0].env).not.toHaveProperty('CLAUDE_TOKEN_DEMO');
+    expect(opened[0].preamble.join('\n')).toContain("'Env:CLAUDE_TOKEN_DEMO'");
   });
 
   it('does not start the same handover twice unless asked to', async () => {

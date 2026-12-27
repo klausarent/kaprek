@@ -49,7 +49,8 @@ describe('kaprek claude', () => {
   });
 });
 
-it.each([['--resume', 'unknown'], ['--resume'], ['-r'], ['--continue'], ['-c'], ['-runknown'], ['-cunknown'], ['-pc'], ['-pr', 'unknown'], ['-prunknown']])('refuses an unbound or ambiguous continuation: %j', async (...args) => {
+it.each([['--resume', 'unknown'], ['--resume'], ['-r'], ['--continue'], ['-c'], ['-runknown'], ['-cunknown'], ['-pc'], ['-pr', 'unknown'], ['-prunknown'],
+  ['--from-pr', '12'], ['--teleport'], ['--cloud', 'demo task'], ['attach', '7c5dcf5d'], ['respawn', '7c5dcf5d']])('refuses an unbound or ambiguous continuation: %j', async (...args) => {
   const code = await launchClaude(args, { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(), log });
   expect(code).toBe(5);
   expect(spawned).toBeNull();
@@ -76,6 +77,28 @@ it('assigns a session ID before starting a new session and can resume it', async
   const id = spawned.args[1];
   expect(id).toMatch(/^[0-9a-f-]{36}$/);
   expect(await launchClaude(['--resume', id], opts)).toBe(0);
+});
+
+it('starts on a prompt that only talks about flags', async () => {
+  const opts = { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(), log };
+  expect(await launchClaude(['-p', 'erkläre bash -c ls'], opts)).toBe(0);
+  expect(spawned.args.slice(-2)).toEqual(['-p', 'erkläre bash -c ls']);
+  expect(await launchClaude(['-p', '--', '--from-pr'], opts)).toBe(0);
+});
+
+it('goes on with a session of an org account on its token after a /login elsewhere, and says why it cannot without one', async () => {
+  const id = '44444444-4444-4444-8444-444444444444';
+  fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1', org: 'aaaa1111', tokenEnv: 'CLAUDE_TOKEN_KONTO1' }] }));
+  const opts = { dataDir, loginOrg: 'aaaa1111-0000', env: { PATH: '', CLAUDE_TOKEN_KONTO1: 'tok1' }, envFile: null, spawnFn: fakeSpawn(), log };
+  await launchClaude(['--session-id', id], opts);
+  expect(spawned.opts.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+  expect(await launchClaude(['--resume', id], { ...opts, loginOrg: 'bbbb2222-0000' })).toBe(0);
+  expect(spawned.opts.env).toMatchObject({ KAPREK_ACCOUNT: 'konto1', CLAUDE_CODE_OAUTH_TOKEN: 'tok1' });
+  spawned = null;
+  logs = [];
+  expect(await launchClaude(['--resume', id], { ...opts, loginOrg: 'bbbb2222-0000', env: { PATH: '' } })).toBe(5);
+  expect(spawned).toBeNull();
+  expect(logs.join('\n')).toMatch(/konto1.*CLAUDE_TOKEN_KONTO1/);
 });
 
 it('refuses to resume when the original token is missing, even with a usable login', async () => {

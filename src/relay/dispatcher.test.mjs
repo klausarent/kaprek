@@ -122,6 +122,16 @@ test('every peer turn is booked in runs.jsonl — the cost ledger covers the who
   expect(runs.filter((run) => run.harness === 'claude')).toHaveLength(0);
 });
 
+test('a peer driver is told which token variables of accounts.json its CLI must not inherit', async () => {
+  fs.writeFileSync(path.join(dataDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+  const seen = [];
+  const grok = { ...scriptedPeer('grok', [{}]), runTurn: async ({ tokenVars }) => (seen.push(tokenVars), { status: 'handoff', message: 'draft', usage: null, costUsd: null, durationMs: 1, rawLogPath: null }) };
+  const { chatId, dispatcher } = setup({ grok });
+  await dispatcher.startRun({ chatId, goal: 'write the batch' });
+  await settle(dispatcher, chatId);
+  expect(seen[0]).toEqual(['CLAUDE_TOKEN_DEMO']);
+});
+
 test('a failed peer dispatch is booked too, as an error line', async () => {
   const grok = scriptedPeer('grok', [() => Promise.reject(new Error('grok did not answer within 5ms'))]);
   const { chatId, dispatcher } = setup({ grok });

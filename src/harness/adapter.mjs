@@ -24,6 +24,8 @@
  * @property {string} cwd - working directory for the spawned CLI
  * @property {string} prompt - the user turn to send
  * @property {string} [sessionId] - resume an existing CLI session; omitted starts a fresh one
+ * @property {string[]} [tokenVars] - environment variables holding Claude tokens (accounts.json);
+ *   an engine that is not Claude keeps them from its child process (foreignEnv in turn-env.mjs)
  * @property {string} [mcpConfigPath] - path to an MCP config file to pass through
  * @property {string} [permissionMode] - CLI permission mode (e.g. 'default', 'acceptEdits')
  * @property {string[]} [allowedTools] - tool names to pre-allow

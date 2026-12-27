@@ -5,12 +5,17 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
+import { accountsPath, loadAccounts } from '../accounts/config.mjs';
+import { hasSessionBinding } from '../accounts/session.mjs';
+import { API_CREDENTIALS, withoutVars } from '../harness/turn-env.mjs';
 
 const HOME = os.homedir();
 // Where the one-shot .ps1 launch scripts go. The server passes
 // <dataDir>/resume-cache/launch; tests pass a temp dir.
 const DEFAULT_LAUNCH_DIR = path.join(os.tmpdir(), 'kaprek-resume-launch');
+const CLI_ENTRY = fileURLToPath(new URL('../../bin/cli.mjs', import.meta.url));
 
 // existsSync folgt Reparse-Points; App-Execution-Aliase (WindowsApps\wt.exe) lassen
 // sich nicht stat-en, wohl aber lstat-en.
@@ -156,31 +161,11 @@ function started(child) {
   });
 }
 
-export function openClaudeSession(s, { skipPermissions = true, launchDir } = {}) {
-  const { exe, args } = buildResumeArgs({ engine: 'claude', id: s.id }, { skip: skipPermissions });
-  return openTab({ cwd: s.cwd, title: `CC · ${path.basename(s.cwd || '') || 'home'} · ${s.id.slice(0, 8)}`, exe, args, launchDir });
-}
-
-export function openKimiSession(s, { yolo = true, launchDir } = {}) {
-  const { exe, args } = buildResumeArgs({ engine: 'kimi', id: s.id }, { skip: yolo });
-  return openTab({ cwd: s.cwd, title: `Kimi · ${path.basename(s.cwd || '') || 'home'} · ${s.id.slice(-8)}`, exe, args, launchDir });
-}
-
 export function buildCodexCommand(id) {
   return `codex resume ${id} --dangerously-bypass-approvals-and-sandbox`;
 }
 export function buildGrokCommand(id) {
   return `grok --resume ${id} --permission-mode bypassPermissions`;
-}
-
-export function openCodexSession(s, { bypass = true, launchDir } = {}) {
-  const { exe, args } = buildResumeArgs({ engine: 'codex', id: s.id }, { skip: bypass });
-  return openTab({ cwd: s.cwd, title: `Codex · ${path.basename(s.cwd || '') || 'home'} · ${s.id.slice(-8)}`, exe, args, launchDir });
-}
-
-export function openGrokSession(s, { bypass = true, launchDir } = {}) {
-  const { exe, args } = buildResumeArgs({ engine: 'grok', id: s.id }, { skip: bypass });
-  return openTab({ cwd: s.cwd, title: `Grok · ${path.basename(s.cwd || '') || 'home'} · ${s.id.slice(-8)}`, exe, args, launchDir });
 }
 
 export function openShell(cwd) {
@@ -209,17 +194,54 @@ export function buildResumeArgs(session, { skip = true } = {}) {
   throw new Error(`unknown engine: ${engine}`);
 }
 
+// The proxy route and the tag of the account `kaprek claude` picked for the
+// session this process was started from. Without the tag, a base URL is the
+// person's own setting.
+const ACCOUNT_ROUTE = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'KAPREK_ACCOUNT'];
+
+/**
+ * Environment and script lines for a tab without `names` and without another
+ * session's account route. Both, because Windows Terminal may give the tab an
+ * environment of its own (see buildScript).
+ */
+export function tabWithout(names, env = process.env) {
+  const remove = (vars) => `Remove-Item -LiteralPath ${vars.map((name) => psQuote(`Env:${name}`)).join(',')} -ErrorAction SilentlyContinue`;
+  return {
+    env: withoutVars(tabEnv(env), [...names, ...(env.KAPREK_ACCOUNT ? ACCOUNT_ROUTE : [])], 'win32'),
+    preamble: [remove(names), `if ($env:KAPREK_ACCOUNT) { ${remove(ACCOUNT_ROUTE)} }`],
+  };
+}
+
+/**
+ * What a resumed session's tab runs, and with which environment.
+ *
+ * A Claude session with a noted account goes through `kaprek claude`, which
+ * starts it on that account or says why not. Every other session gets its
+ * engine's own command. No tab inherits an API key or the account of whatever
+ * session this process was started from.
+ */
+export function buildResumeStart(session, { skip = true, dataDir = null, env = process.env } = {}) {
+  const { exe, args } = buildResumeArgs(session, { skip });
+  const claude = session.engine === 'claude';
+  if (claude && exe && dataDir && hasSessionBinding(dataDir, session.id)) {
+    const tab = tabWithout(API_CREDENTIALS, env);
+    tab.preamble.push(`$env:KAPREK_DATA_DIR = ${psQuote(dataDir)}`);
+    return { exe: process.execPath, args: [CLI_ENTRY, 'claude', ...args], ...tab };
+  }
+  // Without accounts.json, CLAUDE_CODE_OAUTH_TOKEN is the person's own sign-in.
+  const ownSignIn = claude && !env.KAPREK_ACCOUNT && !(dataDir && fs.existsSync(accountsPath(dataDir)));
+  const tokenVars = dataDir ? loadAccounts(dataDir).stripEnv : [];
+  return { exe, args, ...tabWithout([...API_CREDENTIALS, ...(ownSignIn ? [] : ['CLAUDE_CODE_OAUTH_TOKEN']), ...tokenVars], env) };
+}
+
 /** Opens the session as a new Windows Terminal tab. Mirrors the launcher's launchOne(). */
-export async function resumeSession(session, { skip = true, launchDir = DEFAULT_LAUNCH_DIR } = {}) {
+export async function resumeSession(session, { skip = true, dataDir = null, launchDir = DEFAULT_LAUNCH_DIR } = {}) {
   try {
-    const { exe } = buildResumeArgs(session, { skip });
-    if (!exe) return { ok: false, error: `${session.engine} CLI not found on this machine` };
-    const r = session.engine === 'claude' ? await openClaudeSession(session, { skipPermissions: skip, launchDir })
-      : session.engine === 'kimi' ? await openKimiSession(session, { yolo: skip, launchDir })
-      : session.engine === 'codex' ? await openCodexSession(session, { bypass: skip, launchDir })
-      : session.engine === 'grok' ? await openGrokSession(session, { bypass: skip, launchDir })
-      : null;
-    if (!r) return { ok: false, error: `unknown engine: ${session.engine}` };
+    const start = buildResumeStart(session, { skip, dataDir });
+    if (!start.exe) return { ok: false, error: `${session.engine} CLI not found on this machine` };
+    const name = { claude: 'CC', kimi: 'Kimi', codex: 'Codex', grok: 'Grok' }[session.engine];
+    const id = session.engine === 'claude' ? session.id.slice(0, 8) : session.id.slice(-8);
+    const r = await openTab({ cwd: session.cwd, title: `${name} · ${path.basename(session.cwd || '') || 'home'} · ${id}`, ...start, launchDir });
     return { ok: true, method: r.method };
   } catch (err) {
     return { ok: false, error: err?.message ?? String(err) };
