@@ -758,23 +758,32 @@ account is rejected at no cost, one with room costs a few thousand tokens
 and about three seconds. Accounts known to be full until a later reset are
 not probed.
 
-A session stays on the account that started it. kaprek notes the account per
-session under `<dataDir>/account-sessions/`: session id, account id and the
-organization id (for a token account the `org` from `accounts.json`, if it has
-one). No token is written. The next turn in the same chat,
+A session stays on the account that started it. With an `accounts.json`,
+kaprek notes the account per session under `<dataDir>/account-sessions/`:
+session id, account id and the organization id (for a token account the `org`
+from `accounts.json`, if it has one). No token is written. The next turn in the
+same chat,
 `kaprek claude --resume <id>`, `kaprek accounts exec` and
 [`kaprek resume`](#resume-after-a-crash-kaprek-resume) continue on that
 account. They refuse, and say why, when it is full, when its token is missing,
 or when the machine is logged in to another organization. An account with both
 `org` and `tokenEnv` survives a `/login` to another organization: its sessions
-go on with the token.
+go on with the token. Without an `accounts.json` there is only the `/login`:
+kaprek notes nothing, and every session runs on it.
+
+`/clear` and `/branch` go on under a new session id, on the same account. The
+[SessionStart hook](#claude-code-hook-optional) notes the account for that id,
+so `kaprek hooks install` has to have run. For `/branch` it also takes Claude
+Code 2.1.214 or later: older versions report a branch the way they report a
+resumed session. Without the note, `kaprek claude --resume <new id>` refuses,
+and `kaprek resume` opens the session on the `/login`.
 
 `kaprek claude` and `kaprek accounts exec` also refuse whatever continues a
 session without naming it by its id: `--continue`, `--fork-session`,
 `--from-pr`, `--teleport`, `--cloud`, `--resume` without an id, `claude attach`
 and `claude respawn`. Run plain `claude` for those. Sessions from before this
-version have no note: open them with plain `claude --resume <id>`, and start a
-new chat in kaprek.
+version, and from before you wrote an `accounts.json`, have no note: open them
+with plain `claude --resume <id>`, and start a new chat in kaprek.
 
 ## Starting and stopping
 
@@ -838,7 +847,7 @@ A Stop hook runs when the agent tries to finish its turn, after the turn's tool 
 
 ### SessionStart: what kaprek knows about this directory
 
-The same install adds a **SessionStart** hook. When a Claude Code session opens in a directory that is a kaprek mission's working directory, the session starts with what kaprek knows about that work, as context it can see: the mission's title and goal, the count of pending deferred questions from chats started inside that mission (with the inbox address when kaprek is running), the rules a person accepted from failure-to-policy proposals, and what earlier sessions wrote down for that project — the same rules and memory kaprek's own turns get, so a terminal session is no longer the one place they do not reach. Outside a mission directory, the hook can still add accepted rules and facts from an existing project scope, including inherited facts. It shows no mission or mission inbox count there. With no accepted rules or project facts, it produces no context. The whole block is capped at 1,500 characters, the hook reads kaprek's data and never writes it, fails open on every error, and exits on its own after three seconds — it must never slow a session down. Same shape as the Stop hook: one script, no daemon, uninstalled with the same command.
+The same install adds a **SessionStart** hook. When a Claude Code session opens in a directory that is a kaprek mission's working directory, the session starts with what kaprek knows about that work, as context it can see: the mission's title and goal, the count of pending deferred questions from chats started inside that mission (with the inbox address when kaprek is running), the rules a person accepted from failure-to-policy proposals, and what earlier sessions wrote down for that project — the same rules and memory kaprek's own turns get, so a terminal session is no longer the one place they do not reach. Outside a mission directory, the hook can still add accepted rules and facts from an existing project scope, including inherited facts. It shows no mission or mission inbox count there. With no accepted rules or project facts, it produces no context. The whole block is capped at 1,500 characters. For it, the hook only reads kaprek's data. What it writes is kaprek's own bookkeeping: the start line in the [session ledger](#stop-what-the-hook-writes), which context the session already has, the facts from [your memory files](#memory-follows-your-memory-files), and, after `/clear` or `/branch` in a session with an [account](#several-claude-subscriptions-kaprek-accounts-kaprek-claude), the account of the new session id. It fails open on every error and exits on its own after three seconds — it must never slow a session down. Same shape as the Stop hook: one script, no daemon, uninstalled with the same command.
 
 Only chats started inside the mission count. Chats attached later through the mission's link action are not counted. Trigger chats never belong to a mission, so their questions are not counted even when such a chat is linked; the mission page shows them. A relay runs inside an existing chat, so a relay hosted in a chat started inside the mission does count its gate questions.
 
