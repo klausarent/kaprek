@@ -23,7 +23,8 @@
 //                                      category 'access' → filed auth-error.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { chooseSession, bindSessionAccount, HIDDEN_RESUME_RE } from '../accounts/session.mjs';
+import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
+import { readContinuation, mentionsContinuation } from '../accounts/continuation.mjs';
 import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
 import { snapshotFromRateLimit } from './probe-account.mjs';
@@ -37,6 +38,9 @@ const PARENT_CHECK_MS = 5_000;
 const LINE_LIMIT = 16 * 1024 * 1024;
 // Requests that open an existing session in the child: always checked.
 const OPENS = new Set(['session/load', 'session/resume', 'session/fork']);
+// Requests for which claude-agent-acp starts Claude Code with the options
+// the client put into params._meta.claudeCode.options.
+const STARTS = new Set(['session/new', ...OPENS]);
 const UNKNOWN = Symbol('unknown');
 
 /**
@@ -238,6 +242,29 @@ function choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now, log, ses
   }
 }
 
+const SHELLS = new Set(['cmd', 'powershell', 'pwsh', 'sh', 'bash', 'dash', 'zsh', 'fish', 'wsl']);
+// Started without a shell, these get every argument as it is: words inside a
+// prompt cannot become flags.
+const DIRECT = new Set(['claude', 'claude-agent-acp', 'node']);
+
+/** node's own switches: those before the script. All of `args` when it is not clear where the script stands. */
+function nodeSwitches(args) {
+  const script = args.findIndex((a) => !a.startsWith('-'));
+  const before = args.slice(0, script);
+  // Any other switch may take the next argument as its value.
+  return script >= 0 && before.every((a) => a.includes('=') || a.startsWith('--no-') || a === '--enable-source-maps') ? before : args;
+}
+
+/** Whether kaprek cannot see from the arguments what this command will run. */
+function isOpaque(command, args) {
+  const name = command.split(/[\\/]/).at(-1).replace(/\.exe$/i, '').toLowerCase();
+  if (SHELLS.has(name)) return true;
+  if (name === 'node' && nodeSwitches(args).some((a) => /^-[^-]*[ep]/.test(a) || /^--(?:eval|print|import|require|loader|experimental-loader)(=|$)/.test(a))) return true;
+  // cmd.exe gets the arguments of a .cmd shim as one line and splits it at the spaces.
+  const shim = /\.(cmd|bat)$/i.test(command);
+  return ((shim || !DIRECT.has(name)) && args.some(mentionsContinuation)) || (shim && args.some((a) => /[&|<>^%!\r\n]/.test(a)));
+}
+
 export async function execWithAccount(command, args, {
   dataDir,
   env = process.env,
@@ -256,26 +283,17 @@ export async function execWithAccount(command, args, {
   lineLimit = LINE_LIMIT,
 } = {}) {
   // Opaque shell programs cannot be checked for a continuation safely.
-  const executable = command.split(/[\\/]/).at(-1).replace(/\.exe$/i, '').toLowerCase();
-  const shellShim = /\.(cmd|bat)$/i.test(command);
-  if (['cmd', 'powershell', 'pwsh', 'sh', 'bash', 'dash', 'zsh', 'fish', 'wsl'].includes(executable) ||
-      (executable === 'node' && args.some((a) => /^-[^-]*[ep]/.test(a) || /^--(?:eval|print|import|require|loader|experimental-loader)(=|$)/.test(a))) ||
-      args.some((a) => /(?:^|\s)(?:--resume|--continue|--session-id|--fork-session|-[rc])\s/.test(a)) ||
-      (shellShim && args.some((a) => /[&|<>^%!\r\n]/.test(a)))) {
+  if (isOpaque(command, args)) {
     log('kaprek: undurchsichtiger Shell-Aufruf verweigert; Agent direkt mit getrennten Argumenten starten');
     return 5;
   }
   // Inspect explicit flags even when a node launcher precedes them.
-  const values = (names) => args.flatMap((arg, i) => names.includes(arg.split('=')[0]) ? [arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1]] : []);
-  const resumes = values(['--resume', '-r']);
-  const ids = values(['--session-id']);
-  if (args.some((a) => HIDDEN_RESUME_RE.test(a) || ['--continue', '-c', '--fork-session'].includes(a.split('=')[0])) ||
-      resumes.length > 1 || ids.length > 1 || (resumes.length && ids.length) ||
-      [...resumes, ...ids].some((id) => !id || id.startsWith('-'))) {
+  const { refused: unclear, resumeId, newId } = readContinuation(args);
+  if (unclear) {
     log('kaprek: Fortsetzung ohne eindeutige Konto-Zuordnung verweigert');
     return 5;
   }
-  const session = choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now: now(), log, sessionId: resumes[0] });
+  const session = choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now: now(), log, sessionId: resumeId });
   const pick = session?.pick;
   const accountId = session?.env ? pick.account.id : null;
   if (accountId) {
@@ -286,7 +304,7 @@ export async function execWithAccount(command, args, {
   }
   if (!session?.env) return pick?.exhausted ? 4 : 5;
   try {
-    if (ids[0]) bindSessionAccount(dataDir, ids[0], accountId, session.identity);
+    if (newId) bindSessionAccount(dataDir, newId, accountId, session.identity);
   } catch (err) {
     log(`kaprek: Session-Zuordnung gescheitert (${err.message}), Start verweigert`);
     return 5;
@@ -328,10 +346,27 @@ export async function execWithAccount(command, args, {
     const toChild = (text) => {
       if (!child.stdin.write(text)) stdin.pause?.();
     };
-    // Throws when this request must not reach the child. `sessionId` is
-    // undefined when the request has none, UNKNOWN when it could not be read.
-    const check = (method, id, sessionId) => {
+    // No fresh account selection for a continuation. The child cannot change
+    // credentials; a session belonging to another account is refused.
+    const requireOwn = (sessionId) => {
+      if (typeof sessionId !== 'string' || !sessionId) throw new Error('Claude session ID missing or unreadable');
+      const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
+      if (!bound.env || bound.pick.account.id !== accountId) throw new Error('Claude session account unavailable or different');
+      opened.add(sessionId);
+    };
+    // Throws when this request must not reach the child. `sessionId` and
+    // `meta` (params._meta) are undefined when the request has none, UNKNOWN
+    // when they could not be read.
+    const check = (method, id, sessionId, meta) => {
       if (typeof method !== 'string' || !method.startsWith('session/')) return;
+      if (STARTS.has(method)) {
+        if (meta === UNKNOWN) throw new Error('ACP session options too large to check');
+        // `resume` here turns even a session/new into a continuation.
+        const options = meta?.claudeCode?.options;
+        const flags = Object.keys(options?.extraArgs ?? {}).map((name) => `--${name}`);
+        if (options?.continue || readContinuation(flags).refused) throw new Error('Claude session to continue is not named');
+        if (options?.resume != null) requireOwn(options.resume);
+      }
       if (method === 'session/new') {
         if (session.identity?.kind === 'login' && !session.identity.org) throw new Error('Claude login identity unknown');
         newRequests.add(id);
@@ -342,13 +377,8 @@ export async function execWithAccount(command, args, {
         if (OPENS.has(method)) throw new Error('Claude session ID missing');
         return;
       }
-      if (typeof sessionId !== 'string' || !sessionId) throw new Error('Claude session ID missing or unreadable');
       if (!OPENS.has(method) && opened.has(sessionId)) return;
-      // No fresh account selection for a continuation. The child cannot change
-      // credentials; a session belonging to another account is refused.
-      const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
-      if (!bound.env || bound.pick.account.id !== accountId) throw new Error('Claude session account unavailable or different');
-      opened.add(sessionId);
+      requireOwn(sessionId);
       if (method === 'session/fork') newRequests.add(id);
     };
     const relayInput = (line) => {
@@ -358,7 +388,7 @@ export async function execWithAccount(command, args, {
       const batch = Array.isArray(msg) ? msg : [msg];
       try {
         for (const m of batch) {
-          if (m && typeof m === 'object') check(m.method, m.id, m.params?.sessionId);
+          if (m && typeof m === 'object') check(m.method, m.id, m.params?.sessionId, m.params?._meta);
         }
       } catch (err) {
         reject(batch.map((m) => m?.id ?? null), err);
@@ -380,10 +410,8 @@ export async function execWithAccount(command, args, {
           if (f.fields.has('id')) id = f.fields.get('id');
           if (!f.fields.has('method')) throw new Error('ACP request too large to check');
           const method = f.fields.get('method');
-          let sessionId;
-          if (f.fields.has('params.sessionId')) sessionId = f.fields.get('params.sessionId');
-          else if (!f.paramsComplete) sessionId = UNKNOWN;
-          check(method, id, sessionId);
+          const param = (name) => f.fields.has(`params.${name}`) ? f.fields.get(`params.${name}`) : f.paramsComplete ? undefined : UNKNOWN;
+          check(method, id, param('sessionId'), param('_meta'));
         }
       } catch (err) {
         reject([id], err);

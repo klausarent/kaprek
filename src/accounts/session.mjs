@@ -77,14 +77,18 @@ function credentials(accounts, { env, envFile, loginOrg }) {
   const tokens = new Map();
   const usable = new Set();
   const unusable = [];
+  const reasons = new Map();
   for (const a of accounts) {
     const t = resolveCredential(a, { env, envFile, loginOrg });
     if (t.usable) {
       usable.add(a.id);
       tokens.set(a.id, t.token);
-    } else unusable.push(a.id);
+    } else {
+      unusable.push(a.id);
+      reasons.set(a.id, t.reason);
+    }
   }
-  return { tokens, usable, unusable };
+  return { tokens, usable, unusable, reasons };
 }
 
 /**
@@ -124,11 +128,6 @@ export function refreshStale({ dataDir, env = process.env, envFile = defaultEnvF
   return probed;
 }
 
-// Short flags that continue a session without naming it readably: something
-// attached to -c or -r, or either one bundled behind claude's plain switches
-// (`-pc` is -p -c, `-pr <id>` is -p -r <id>).
-export const HIDDEN_RESUME_RE = /^-(?:[rc].|[phv]+[rc])/;
-
 // A session's account is immutable. Hashing the ID keeps arbitrary CLI IDs
 // out of filesystem paths; only the ID and account name are stored, never credentials.
 function bindingPath(dataDir, sessionId) {
@@ -150,6 +149,26 @@ export function sessionAccount(dataDir, sessionId) {
   return sessionBinding(dataDir, sessionId).accountId;
 }
 
+/** Whether kaprek has noted an account for this session, readable or not. */
+export function hasSessionBinding(dataDir, sessionId) {
+  return fs.existsSync(bindingPath(dataDir, sessionId));
+}
+
+// An account with `org` and `tokenEnv` runs on the /login where that
+// organization is logged in and on its token everywhere else. Both are the
+// same account, so a session may move between them. What it must not do is
+// follow the machine's /login to another organization.
+function sameIdentity(saved, current) {
+  const logins = [saved, current].filter((i) => i?.kind === 'login');
+  if (logins.some((i) => !i.org)) return false;
+  if (logins.length === 2) return saved.org === current.org;
+  // A token names its organization only by the prefix in accounts.json.
+  const token = saved?.kind === 'login' ? current : saved;
+  if (logins.length === 1) return Boolean(token?.org) && logins[0].org.startsWith(token.org);
+  if (!saved?.org || !current?.org) return true;
+  return saved.org.startsWith(current.org) || current.org.startsWith(saved.org);
+}
+
 export function bindSessionAccount(dataDir, sessionId, accountId, identity) {
   if (identity?.kind === 'login' && !identity.org) throw new Error('Claude login identity unknown; session binding refused');
   const file = bindingPath(dataDir, sessionId);
@@ -159,9 +178,7 @@ export function bindSessionAccount(dataDir, sessionId, accountId, identity) {
   } catch (err) {
     if (err.code !== 'EEXIST') throw err;
     if (sessionAccount(dataDir, sessionId) !== accountId) throw new Error('Claude session account cannot change');
-    const saved = sessionBinding(dataDir, sessionId).identity;
-    if ((saved?.kind === 'login' || identity?.kind === 'login') &&
-        (saved?.kind !== identity?.kind || saved?.org !== identity?.org)) throw new Error('Claude login identity cannot change');
+    if (!sameIdentity(sessionBinding(dataDir, sessionId).identity, identity)) throw new Error('Claude login identity cannot change');
   }
 }
 
@@ -172,14 +189,21 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   const { accounts, thresholds, staleMinutes, configured, stripEnv = [] } = loadAccounts(dataDir);
   if ((!configured && fs.existsSync(accountsPath(dataDir))) || (accountId && !configured)) throw new Error('Claude account configuration unavailable');
   const candidates = accountId ? accounts.filter((a) => a.id === accountId) : accounts;
-  const { tokens, usable, unusable } = credentials(accounts, { env, envFile, loginOrg });
-  const identityFor = (account) => tokens.get(account.id) ? { kind: 'token' } : { kind: 'login', org: loginOrg?.toLowerCase() || null };
+  const { tokens, usable, unusable, reasons } = credentials(accounts, { env, envFile, loginOrg });
+  const identityFor = (account) => tokens.get(account.id)
+    ? { kind: 'token', ...(account.org ? { org: account.org } : {}) }
+    : { kind: 'login', org: loginOrg?.toLowerCase() || null };
   if (binding) {
-    const current = candidates[0] && identityFor(candidates[0]);
-    if ((binding.identity?.kind === 'login' || current?.kind === 'login') &&
-        (!current?.org || binding.identity?.kind !== current.kind || binding.identity.org !== current.org)) {
-      throw new Error('Claude login identity missing or changed; continuation refused');
-    }
+    const account = candidates[0];
+    const current = account && usable.has(account.id) ? identityFor(account) : null;
+    const why = !account ? 'it is no longer in accounts.json'
+      : reasons.get(account.id) === 'no-token' ? `its token (${account.tokenEnv}) is missing${account.org ? ' and this machine is not logged in to its organization' : ''}`
+      : reasons.has(account.id) ? 'this machine is not logged in to its organization'
+      : current.kind === 'login' && !current.org ? 'the organization of the /login on this machine is unknown'
+      : sameIdentity(binding.identity, current) ? null
+      : !binding.identity?.org ? 'the session was saved without its organization'
+      : 'the organization behind it is not the one the session started on';
+    if (why) throw new Error(`the session belongs to account ${accountId}, whose identity cannot be confirmed: ${why}`);
   }
   // Validate the binding before a probe can start any process.
   const probed = probe ? refreshStale({ dataDir, env, envFile, now, loginOrg, ...(probeFn ? { probeFn } : {}) }) : [];

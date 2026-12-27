@@ -139,7 +139,8 @@ describe('kaprek accounts exec', () => {
   const run = (script, extra = {}) =>
     execWithAccount('node', ['agent.js', '--x'], { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn(script), stdin, stdout, log, parentPid: null, ...extra });
 
-  it.each([['--resume', 'unknown'], ['--continue'], ['-r'], ['--fork-session'], ['-pc'], ['-pr', 'unknown']])('refuses unsafe CLI continuation %j before spawning', async (...args) => {
+  it.each([['--resume', 'unknown'], ['--continue'], ['-r'], ['--fork-session'], ['-pc'], ['-pr', 'unknown'],
+    ['--from-pr', '12'], ['--teleport'], ['--cloud', 'demo task'], ['attach', '7c5dcf5d'], ['respawn', '7c5dcf5d']])('refuses unsafe CLI continuation %j before spawning', async (...args) => {
     const code = await execWithAccount('claude', args, { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null });
     expect(code).toBe(5);
     expect(spawned).toBeUndefined();
@@ -158,6 +159,29 @@ describe('kaprek accounts exec', () => {
 
   it.each(['-pe', '-ep', '-eprocess.exit()', '--eval=process.exit()', '--import'])('refuses opaque Node evaluation %s', async (flag) => {
     expect(await execWithAccount('node', [flag, 'demo-code'], { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null })).toBe(5);
+    expect(spawned).toBeUndefined();
+  });
+
+  const start = (command, args) => execWithAccount(command, args, { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null });
+
+  it.each([
+    ['claude', ['-p', 'erkläre bash -c ls und claude --resume demo weiter']],
+    ['node', ['cli.js', '-p', 'x']],
+    ['node', ['--no-warnings', '--max-old-space-size=4096', 'cli.js', '-p', 'bash -c ls']],
+    ['node', ['--enable-source-maps', 'cli.js', '--print']],
+  ])('starts %s %j: words in a prompt and flags after the script are not kaprek\'s business', async (command, args) => {
+    expect(await start(command, args)).toBe(0);
+    expect(spawned).toMatchObject({ command, args });
+  });
+
+  it.each([
+    ['node', ['--no-warnings', '-p', 'demo-code']],
+    ['node', ['--title', 'x', '-e', 'demo-code']],
+    ['node', ['--import', './hook.mjs', 'cli.js']],
+    ['npx.cmd', ['claude', '-p', 'claude --resume demo weiter']],
+    ['some-wrapper', ['claude --resume demo weiter']],
+  ])('still refuses %s %j, which kaprek cannot read', async (command, args) => {
+    expect(await start(command, args)).toBe(5);
     expect(spawned).toBeUndefined();
   });
 
@@ -188,6 +212,45 @@ describe('kaprek accounts exec', () => {
     expect(code).toBe(0);
     expect(spawned.input).toBe('{"jsonrpc":"2.0","id":5,"method":"initialize","params":{}}\n');
     expect(answers()).toEqual([{ jsonrpc: '2.0', id: 4, error: { code: -32603, message: expect.stringContaining('kaprek:') } }]);
+  });
+
+  // claude-agent-acp 0.73 hands params._meta.claudeCode.options to Claude Code:
+  // `resume` there makes a session/new go on with an old session.
+  it('a session/new that resumes through _meta needs a session of this account', async () => {
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    const request = (id, options) => JSON.stringify({ jsonrpc: '2.0', id, method: 'session/new', params: { cwd: '/demo', _meta: { claudeCode: { options } } } }) + '\n';
+    const code = await run(async (child) => {
+      [{ resume: 'demo-unknown' }, { resume: 'demo-foreign' }, { resume: '' }, { resume: 7 }, { continue: true }, { extraArgs: { continue: null } }, { extraArgs: { 'from-pr': '12' } }, { extraArgs: { resume: 'demo-foreign' } }]
+        .forEach((options, i) => stdin.write(request(i + 1, options)));
+      stdin.write(request(20, { resume: 'demo-own' }));
+      stdin.write(request(21, { model: 'demo', extraArgs: { verbose: null } }));
+      await tick();
+      expect(child.killedWith).toBeUndefined();
+      child.stdout.write('{"jsonrpc":"2.0","id":20,"result":{"sessionId":"demo-own"}}\n');
+      await tick();
+      finish(child);
+    });
+    expect(code).toBe(0);
+    expect(spawned.input).toBe(request(20, { resume: 'demo-own' }) + request(21, { model: 'demo', extraArgs: { verbose: null } }));
+    expect(answers().filter((a) => a.error).map((a) => a.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(sessionAccount(dataDir, 'demo-own')).toBe('konto2');
+  });
+
+  it('checks _meta on a session/load too, and refuses a session/new too long to read it', async () => {
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    const pad = 'B'.repeat(4096);
+    const hidden = `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/demo","mcpServers":[{"x":"${pad}"}],"_meta":{"claudeCode":{"options":{"resume":"demo-foreign"}}}}}\n`;
+    await run(async (child) => {
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"demo-own","_meta":{"claudeCode":{"options":{"resume":"demo-foreign"}}}}}\n');
+      for (let i = 0; i < hidden.length; i += 1000) stdin.write(hidden.slice(i, i + 1000));
+      await tick();
+      finish(child);
+    }, { lineLimit: 1024 });
+    expect(spawned.input).toBe('');
+    expect(answers().map((a) => a.id)).toEqual([1, 2]);
+    expect(answers()[1].error.message).toMatch(/too large to check/);
   });
 
   it('a prompt to a session the child has not opened is checked, one it opened is not', async () => {
