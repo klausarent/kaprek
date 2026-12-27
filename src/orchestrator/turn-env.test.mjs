@@ -33,8 +33,10 @@ beforeEach(() => {
     startTurn: (options) =>
       startTurn({
         ...options,
-        // Same options as the real spawn, `env` included or absent.
-        spawnFn: (_command, _args, spawnOptions) => nodeSpawn(process.execPath, ['-e', REPORT_ENV, report], { ...spawnOptions, shell: false }),
+        // Same options as the real spawn, `env` included or absent. Only the
+        // directory differs: Windows cannot remove dataDir while the stand-in,
+        // which may outlive the turn for a moment, runs in it.
+        spawnFn: (_command, _args, spawnOptions) => nodeSpawn(process.execPath, ['-e', REPORT_ENV, report], { ...spawnOptions, cwd: os.tmpdir(), shell: false }),
       }),
   };
   vi.stubEnv('ANTHROPIC_API_KEY', 'demo-key');
