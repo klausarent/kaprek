@@ -1,6 +1,6 @@
 import { describe, test, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { FALLBACK_COMMAND, compareVersions, fallbackAdvice, gitStatusDirty, installKind, askRunningInstance, latestVersion, runInstall, runningInstanceNotice, updatePlan } from './update.mjs';
+import { FALLBACK_COMMAND, compareVersions, fallbackAdvice, gitStatusDirty, installKind, askRunningInstance, latestVersion, parseUpdateArgs, runInstall, runningInstanceNotice, updatePlan, UPDATE_USAGE } from './update.mjs';
 
 describe('installKind', () => {
   test('npx has nothing installed to update', () => {
@@ -80,6 +80,38 @@ describe('updatePlan', () => {
     const plan = updatePlan({ kind: 'local', current: '0.4.0', latest: '0.5.0' });
     expect(plan.action).toBe('none');
     expect(plan.message).toMatch(/npm i kaprek@latest/);
+  });
+});
+
+describe('parseUpdateArgs', () => {
+  test('no arguments is the update path', () => {
+    expect(parseUpdateArgs([])).toEqual({ mode: 'update', args: [] });
+  });
+
+  test('--check alone is the check path', () => {
+    expect(parseUpdateArgs(['--check'])).toEqual({ mode: 'check', args: [] });
+  });
+
+  test('--help or -h alone is the help path', () => {
+    expect(parseUpdateArgs(['--help'])).toEqual({ mode: 'help', args: [] });
+    expect(parseUpdateArgs(['-h'])).toEqual({ mode: 'help', args: [] });
+  });
+
+  test('a typo like --chek is an error', () => {
+    expect(parseUpdateArgs(['--chek'])).toEqual({ mode: 'error', message: 'Unknown update argument: --chek' });
+  });
+
+  test('a positional is an error', () => {
+    expect(parseUpdateArgs(['foo'])).toEqual({ mode: 'error', message: 'Unknown update argument: foo' });
+  });
+
+  test('mixing known flags is an error', () => {
+    expect(parseUpdateArgs(['--check', '--help'])).toEqual({ mode: 'error', message: 'Cannot combine --check with --help' });
+  });
+
+  test('duplicating a known flag is an error', () => {
+    expect(parseUpdateArgs(['--help', '--help'])).toEqual({ mode: 'error', message: 'Duplicate --help argument' });
+    expect(parseUpdateArgs(['--check', '--check'])).toEqual({ mode: 'error', message: 'Duplicate --check argument' });
   });
 });
 
