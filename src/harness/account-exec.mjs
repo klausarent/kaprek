@@ -365,7 +365,10 @@ export async function execWithAccount(command, args, {
         // `resume` here turns even a session/new into a continuation.
         const options = meta?.claudeCode?.options;
         const flags = Object.keys(options?.extraArgs ?? {}).map((name) => `--${name}`);
-        if (options?.continue || readContinuation(flags).refused) throw new Error('Claude session to continue is not named');
+        const named = readContinuation(flags);
+        // An id inside the option name (`"resume=<id>"`) names a session past
+        // `options.resume`, the one place checked below.
+        if (options?.continue || named.refused || named.resumeId || named.newId) throw new Error('Claude session to continue is not named');
         if (options?.resume != null) requireOwn(options.resume);
       }
       if (method === 'session/new') {

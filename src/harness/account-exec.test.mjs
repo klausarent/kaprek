@@ -237,6 +237,20 @@ describe('kaprek accounts exec', () => {
     expect(sessionAccount(dataDir, 'demo-own')).toBe('konto2');
   });
 
+  it('refuses a session id written into the name of an extra argument', async () => {
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    const request = (id, extraArgs) => JSON.stringify({ jsonrpc: '2.0', id, method: 'session/new', params: { cwd: '/demo', _meta: { claudeCode: { options: { extraArgs } } } } }) + '\n';
+    await run(async (child) => {
+      [{ 'resume=demo-foreign': null }, { 'resume=demo-own': null }, { 'session-id=demo-new': null }, { 'session-id': 'demo-new' }]
+        .forEach((extraArgs, i) => stdin.write(request(i + 1, extraArgs)));
+      await tick();
+      expect(child.killedWith).toBeUndefined();
+      finish(child);
+    });
+    expect(spawned.input).toBe('');
+    expect(answers().map((a) => a.id)).toEqual([1, 2, 3, 4]);
+  });
+
   it('checks _meta on a session/load too, and refuses a session/new too long to read it', async () => {
     bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
     bindSessionAccount(dataDir, 'demo-own', 'konto2');
