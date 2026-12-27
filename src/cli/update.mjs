@@ -256,10 +256,10 @@ export async function askRunningInstance({ dataDir, ask = askInstance } = {}) {
 export function runningInstanceNotice({ installed, running }) {
   if (!running || !running.running) return null;
   const version = running.version;
-  const restart = 'der laufende Server startet beim nächsten kaprek stop neu.';
+  const restart = 'kaprek stop now, then kaprek to restart.';
   if (typeof version !== 'string') {
-    return `Läuft Version: unbekannt (älter als diese Update-Meldung) — ${restart}`;
+    return `Runs version: unknown (older than this update message) — ${restart}`;
   }
   if (version === installed) return null;
-  return `Installiert ${installed}, läuft noch ${version} — ${restart}`;
+  return `Installed ${installed}, runs ${version} — kaprek stop now, then kaprek to restart.`;
 }

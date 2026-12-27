@@ -218,21 +218,28 @@ describe('runningInstanceNotice', () => {
     expect(notice).toBeNull();
   });
 
-  test('different version: one sentence with both versions and the restart note', () => {
-    const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true, version: '1.2.3' } });
-    expect(notice).toBe('Installiert 1.3.0, läuft noch 1.2.3 — der laufende Server startet beim nächsten kaprek stop neu.');
-  });
+test('different version: one sentence with both versions and the restart note', () => {
+  const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true, version: '1.2.3' } });
+  expect(notice).toBe('Installed 1.3.0, runs 1.2.3 — kaprek stop now, then kaprek to restart.');
+});
 
-  test('no version field: the unknown variant, for a holder older than this logic', () => {
-    const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true } });
-    expect(notice).toMatch(/Läuft Version: unbekannt \(älter als diese Update-Meldung\)/);
-    expect(notice).toMatch(/kaprek stop/);
-  });
+test('no version field: the unknown variant, for a holder older than this logic', () => {
+  const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true } });
+  expect(notice).toBe('Runs version: unknown (older than this update message) — kaprek stop now, then kaprek to restart.');
+});
 
-  test('no instance running: no sentence at all', () => {
-    expect(runningInstanceNotice({ installed: '1.3.0', running: { running: false } })).toBeNull();
-    expect(runningInstanceNotice({ installed: '1.3.0', running: undefined })).toBeNull();
-  });
+test('installed older than running: not an error, still stop first', () => {
+  const notice = runningInstanceNotice({ installed: '1.0.0', running: { running: true, version: '2.0.0' } });
+  expect(notice).toBe('Installed 1.0.0, runs 2.0.0 — kaprek stop now, then kaprek to restart.');
+  expect(notice).not.toMatch(/older/);
+  expect(notice).not.toMatch(/outdated/);
+});
+
+test('no instance running: no sentence at all', () => {
+  expect(runningInstanceNotice({ installed: '1.3.0', running: { running: false } })).toBeNull();
+  expect(runningInstanceNotice({ installed: '1.3.0', running: undefined })).toBeNull();
+  expect(runningInstanceNotice({ installed: '1.3.0', running: null })).toBeNull();
+});
 });
 
 describe('askRunningInstance', () => {
