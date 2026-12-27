@@ -441,13 +441,13 @@ test('search routes report available:false when sqlite is unavailable, via impor
   const reindexRes = await fetch(`${url}/api/search/reindex`, { method: 'POST', headers: APP_HEADERS });
   expect(reindexRes.status).toBe(200);
   const reindexBody = await reindexRes.json();
-  expect(reindexBody).toEqual({
-    available: false,
-    reason: 'no sqlite here',
-    future: false,
-    artifacts: { copied: 0, skipped: 0 },
-    preserved: { copied: 0, skipped: 0 },
-  });
+expect(reindexBody).toEqual({
+     available: false,
+     reason: 'no sqlite here',
+     future: false,
+     artifacts: { copied: 0, skipped: 0 },
+     preserved: { copied: 0, skipped: 0, failed: 0 },
+   });
 });
 
 test('POST /api/search/reindex response includes an artifacts sweep summary', async () => {
@@ -458,6 +458,59 @@ test('POST /api/search/reindex response includes an artifacts sweep summary', as
   const res = await fetch(`${url}/api/search/reindex`, { method: 'POST', headers: APP_HEADERS });
   const body = await res.json();
   expect(body.artifacts).toEqual({ copied: 1, skipped: 0 });
+});
+
+test('Paket A: reindex mit eingeschaltetem Schalter sichert das Original, findet die Kopie nachdem der Original-Ordner und der Index geloescht wurden, und ein zweiter Reindex meldet copied: 0', async () => {
+  fs.writeFileSync(path.join(dataDir, 'retention.json'), '{"enabled": true}', 'utf8');
+  const dir = writeProject('proj-a', { s1: aiTitleLine('Digest Parser Fixture') });
+  fs.writeFileSync(
+    path.join(dir, 's1.jsonl'),
+    JSON.stringify({
+      parentUuid: null,
+      isSidechain: false,
+      type: 'user',
+      message: { role: 'user', content: 'the searchable needle phrase xyzzy should survive deletion of the original' },
+      uuid: 's1-uuid-1',
+      timestamp: '2026-12-20T10:00:00.000Z',
+      cwd: 'C:/Users/testuser/projects/demo-app',
+      sessionId: 's1',
+      version: '2.1.212',
+      gitBranch: 'main',
+    }) + '\n',
+    'utf8',
+  );
+  const { url } = await boot({});
+
+  const first = await (await fetch(`${url}/api/search/reindex`, { method: 'POST', headers: APP_HEADERS })).json();
+  expect(first.available).toBe(true);
+  expect(first.indexed).toBe(1);
+  expect(first.preserved).toEqual({ copied: 1, skipped: 0, failed: 0 });
+
+  // Original und Suchindex weg — nur die gesicherte Kopie bleibt.
+  fs.rmSync(path.join(dir, 's1.jsonl'), { force: true });
+  fs.rmSync(path.join(dataDir, 'search.db'), { force: true });
+
+  const second = await (await fetch(`${url}/api/search/reindex`, { method: 'POST', headers: APP_HEADERS })).json();
+  expect(second.indexed).toBe(1); // genau die gesicherte Kopie
+  expect(second.preserved).toEqual({ copied: 0, skipped: 0, failed: 0 }); // keine Originale mehr zum Sichern
+
+  const searchRes = await fetch(`${url}/api/search?q=xyzzy`);
+  const searchBody = await searchRes.json();
+  expect(searchBody.available).toBe(true);
+  expect(searchBody.results).toHaveLength(1);
+  expect(searchBody.results[0].sessionId).toBe('s1');
+});
+
+test('Paket A: reindex mit ausgeschaltetem Schalter erstellt kein preserved/', async () => {
+  writeProject('proj-a', { s1: aiTitleLine('Digest Parser Fixture') });
+  expect(fs.existsSync(path.join(dataDir, 'retention.json'))).toBe(false);
+  const { url } = await boot({});
+
+  const res = await fetch(`${url}/api/search/reindex`, { method: 'POST', headers: APP_HEADERS });
+  expect(res.status).toBe(200);
+  const body = await res.json();
+  expect(body.preserved).toEqual({ copied: 0, skipped: 0, failed: 0 });
+  expect(fs.existsSync(path.join(dataDir, 'preserved'))).toBe(false);
 });
 
 test('GET /api/session/<slug>/<id>/artifacts returns the preserved-artifact manifest, defaulting to { files: [] }', async () => {

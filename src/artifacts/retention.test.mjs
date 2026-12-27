@@ -7,7 +7,8 @@ import { test, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { preserveTranscript, readRetentionEnabled } from './preserve.mjs';
+import { Writable } from 'node:stream';
+import { preserveTranscript, preserveTranscriptBestEffort, readRetentionEnabled } from './preserve.mjs';
 import { buildSearchIndex, searchSessions } from '../search/index.mjs';
 import { registerSecret, clearRegisteredSecrets } from '../parser/parse.mjs';
 
@@ -204,25 +205,53 @@ test('criterion 4: subagent transcripts and agent-*.meta.json are preserved and 
 
 // --- criterion 5: no regression + failure leaves old copy healthy -----------------
 
-test('criterion 5a: a smaller or older original never replaces the copy', async () => {
+test('criterion 5a-i: a smaller but newer original never replaces the copy', async () => {
   enableRetention();
-  const sessionFile = writeProject(rootDir, 'proj-a', 'sess-5', [SEED_LINE]);
-
+  const sessionFile = writeProject(rootDir, 'proj-a', 'sess-5i', [SEED_LINE]);
   await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
-  const firstCopy = fs.readFileSync(preservedPath('proj-a', 'sess-5'), 'utf8');
-  const firstMtime = fs.statSync(preservedPath('proj-a', 'sess-5')).mtimeMs;
+  const firstCopy = fs.readFileSync(preservedPath('proj-a', 'sess-5i'), 'utf8');
+  const firstMtime = fs.statSync(preservedPath('proj-a', 'sess-5i')).mtimeMs;
 
-  // Truncate the original AND make it older — a rolled-back transcript.
-  fs.writeFileSync(sessionFile, JSON.stringify(envelope({ sessionId: 'sess-5', content: 'short' })) + '\n', 'utf8');
-  const old = new Date(Date.now() - 3_600_000);
-  fs.utimesSync(sessionFile, old, old);
+  // Write a SHORTER original with a NEWER mtime (e.g., truncated content + future time)
+  const shortContent = 'short'; // clearly shorter than seed
+  fs.writeFileSync(
+    sessionFile,
+    JSON.stringify(envelope({ sessionId: 'sess-5i', content: shortContent })) + '\n',
+    'utf8',
+  );
+  const newer = new Date(Date.now() + 60_000);
+  fs.utimesSync(sessionFile, newer, newer);
 
   const r = await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
   expect(r.changed).toBe(false);
-  expect(fs.readFileSync(preservedPath('proj-a', 'sess-5'), 'utf8')).toBe(firstCopy);
-  expect(fs.statSync(preservedPath('proj-a', 'sess-5')).mtimeMs).toBe(firstMtime);
+  expect(fs.readFileSync(preservedPath('proj-a', 'sess-5i'), 'utf8')).toBe(firstCopy);
+  expect(fs.statSync(preservedPath('proj-a', 'sess-5i')).mtimeMs).toBe(firstMtime);
 });
 
+test('criterion 5a-ii: a same-size but older original never replaces the copy', async () => {
+  enableRetention();
+  const sessionFile = writeProject(rootDir, 'proj-a', 'sess-5ii', [SEED_LINE]);
+  await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
+  const firstCopy = fs.readFileSync(preservedPath('proj-a', 'sess-5ii'), 'utf8');
+  const firstMtime = fs.statSync(preservedPath('proj-a', 'sess-5ii')).mtimeMs;
+
+  // Write a same-size content with OLDER mtime (identical byte count as seed)
+  const seedContent = 'the original project folder is about to be deleted';
+  const sameSizeContent =
+    'rolled back to an older state, same bytes'.padEnd(seedContent.length, 'x').slice(0, seedContent.length);
+  fs.writeFileSync(
+    sessionFile,
+    JSON.stringify(envelope({ sessionId: 'sess-a', content: sameSizeContent })) + '\n',
+    'utf8',
+  );
+  const older = new Date(Date.now() - 3_600_000); // 1 hour ago
+  fs.utimesSync(sessionFile, older, older);
+
+  const r = await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
+  expect(r.changed).toBe(false);
+  expect(fs.readFileSync(preservedPath('proj-a', 'sess-5ii'), 'utf8')).toBe(firstCopy);
+  expect(fs.statSync(preservedPath('proj-a', 'sess-5ii')).mtimeMs).toBe(firstMtime);
+});
 test('criterion 5b: a failed copy attempt leaves the previous copy byte-identical', async () => {
   enableRetention();
   const sessionFile = writeProject(rootDir, 'proj-a', 'sess-5b', [SEED_LINE]);
@@ -230,12 +259,8 @@ test('criterion 5b: a failed copy attempt leaves the previous copy byte-identica
   await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
   const firstCopy = fs.readFileSync(preservedPath('proj-a', 'sess-5b'), 'utf8');
 
-  // Make the original bigger and newer so a rewrite is attempted; the
-  // rename then fails because the destination path is a directory. The
-  // previous copy must survive byte-identical and no temp file may be left.
-  // Use genuinely longer content than the seed (49 chars) so the size comparison
-  // actually triggers a rewrite attempt.
-  fs.writeFileSync(sessionFile, JSON.stringify(envelope({ sessionId: 'sess-5b', content: 'longer content here now ' + 'x'.repeat(200) })) + '\n', 'utf8');
+  // Make the original bigger and newer so a rewrite is attempted.
+  fs.writeFileSync(sessionFile, JSON.stringify(envelope({ sessionId: 'sess-5b', content: 'new longer content here now ' + 'y'.repeat(300) })) + '\n', 'utf8');
   const newMtime = new Date(Date.now() + 60_000);
   fs.utimesSync(sessionFile, newMtime, newMtime);
 
@@ -250,6 +275,39 @@ test('criterion 5b: a failed copy attempt leaves the previous copy byte-identica
   const dir = path.dirname(dest);
   expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp-'))).toEqual([]);
 });
+
+test('criterion 5b-enospc: an ENOSPC during the write pipeline preserves the previous copy byte-identical', async () => {
+  enableRetention();
+  const sessionFile = writeProject(rootDir, 'proj-a', 'sess-5c', [SEED_LINE]);
+  await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
+  const firstCopy = fs.readFileSync(preservedPath('proj-a', 'sess-5c'), 'utf8');
+
+  // Make the original bigger and newer so a rewrite is attempted.
+  fs.writeFileSync(sessionFile, JSON.stringify(envelope({ sessionId: 'sess-5c', content: 'new longer content here now ' + 'y'.repeat(300) })) + '\n', 'utf8');
+  const newMtime = new Date(Date.now() + 60_000);
+  fs.utimesSync(sessionFile, newMtime, newMtime);
+
+  // Replace the write stream in the pipeline with one that fails after the
+  // first chunk with ENOSPC — simulating a full disk mid-write.
+  const enospcStream = new Writable({
+    write(chunk, _enc, cb) {
+      cb(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }));
+    },
+  });
+  const originalCreateWriteStream = fs.createWriteStream;
+  fs.createWriteStream = () => enospcStream;
+
+  const best = await preserveTranscriptBestEffort(sessionFile, dataDir, { slug: 'proj-a' });
+  fs.createWriteStream = originalCreateWriteStream;
+
+  expect(best).toBeNull(); // best-effort swallows it, but the process survives
+  expect(fs.readFileSync(preservedPath('proj-a', 'sess-5c'), 'utf8')).toBe(firstCopy);
+  // No temp file left behind.
+  const dir = path.dirname(preservedPath('proj-a', 'sess-5c'));
+  expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp-'))).toEqual([]);
+});
+
+// --- criterion 7: second run without changes writes nothing ----------------------
 
 // --- criterion 7: second run without changes writes nothing ----------------------
 
@@ -268,7 +326,7 @@ test('criterion 7: second run without changes writes nothing new', async () => {
   expect(r.changed).toBe(false);
   expect(fs.readdirSync(dir).sort().map((f) => [f, fs.statSync(path.join(dir, f)).mtimeMs])).toEqual(snapshot);
   // No temp files left behind.
-  expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp-'))).toEqual([]);
+  expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp-'))).toEqual([]);
 });
 
 // --- criterion 8: reindex indexes originals + copies, one hit ---------------------

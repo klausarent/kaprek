@@ -469,7 +469,7 @@ async function handleSearch(res, dataDir, query, importSqlite) {
  */
 async function handleReindex(res, rootDir, dataDir, importSqlite, tmpRoot) {
   // Paket A: preserve transcripts before indexing (best-effort, never blocks reindex)
-  let preserved = { copied: 0, skipped: 0 };
+  let preserved = { copied: 0, skipped: 0, failed: 0 };
   try {
     if (readRetentionEnabled(dataDir)) {
       const sessions = scanProjects(rootDir).flatMap((project) =>
