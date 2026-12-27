@@ -69,8 +69,8 @@ async function main() {
     try {
       bindFollowUpSession(dataDir, input.session_id);
     } catch {
-      // Without a note, a later resume through kaprek refuses instead of
-      // moving the session to another account.
+      // Fail open. Without a note, `kaprek claude --resume` refuses this
+      // session, and `kaprek resume` opens it on the /login.
     }
   }
   try {
