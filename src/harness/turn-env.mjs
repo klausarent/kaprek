@@ -19,7 +19,15 @@ export function withoutVars(env, names, platform = process.platform) {
   return out;
 }
 
-/** What a turn's CLI process may inherit from `env`: everything except API credentials. */
+/** What a Claude Code turn may inherit from `env`: everything except API credentials. */
 export function turnEnv(env = process.env, platform = process.platform) {
   return withoutVars(env, API_CREDENTIALS, platform);
+}
+
+/**
+ * What any other CLI (codex, grok, …) may inherit: no Claude credential at
+ * all. `tokenVars` are the token variables accounts.json names.
+ */
+export function foreignEnv(env = process.env, tokenVars = [], platform = process.platform) {
+  return withoutVars(env, [...API_CREDENTIALS, 'CLAUDE_CODE_OAUTH_TOKEN', ...tokenVars], platform);
 }

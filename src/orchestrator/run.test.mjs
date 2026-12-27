@@ -1213,6 +1213,19 @@ test('with accounts.json, a claude-code turn starts on the picked account; witho
   expect(seen[2]).toBeNull();
 });
 
+test('a turn on another engine names the token variables of accounts.json, so its CLI does not inherit them', async () => {
+  const seen = [];
+  const harness = {
+    startTurn: async (options) => {
+      seen.push(options.tokenVars);
+      return { sessionId: 's', costUsd: null, usage: null, stopReason: 'result', error: null };
+    },
+  };
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: 'CLAUDE_TOKEN_DEMO' }] }));
+  await runTurn({ dataDir: tmpDir, text: 'one', harness, harnessName: 'codex', cwd: tmpDir });
+  expect(seen).toEqual([['CLAUDE_TOKEN_DEMO']]);
+});
+
 test('the windows a claude-code turn saw are filed for its account, so the next pick is not blind', async () => {
   fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null }] }));
   const harness = {

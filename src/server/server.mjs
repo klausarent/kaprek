@@ -2841,7 +2841,7 @@ async function handleCouncilRoutes(req, res, segments, url, { dataDir, engineReg
 
     const consultation = await consultPeers({
       peers: status.peers,
-      askPeer: makeAskPeer({ timeoutMs: PEER_TURN_TIMEOUT_MS }),
+      askPeer: makeAskPeer({ timeoutMs: PEER_TURN_TIMEOUT_MS, dataDir }),
       question,
       snapshots,
       refused,
@@ -5097,7 +5097,7 @@ export function startServer({
         getConsultations,
         readConfig: () => readCouncil(dataDir),
         availablePeerIds: () => availablePeerIds({ engineIds: engineRegistry.listEngines().map((engine) => engine.id) }),
-        makeAskPeer: makeCouncilAskPeer,
+        makeAskPeer: (options) => makeCouncilAskPeer({ ...options, dataDir }),
         timeoutMs: PEER_TURN_TIMEOUT_MS,
         log: (message) => console.log(message),
       });

@@ -281,7 +281,7 @@ test.skipIf(process.platform !== 'win32')('a resolved shim really spawns node wi
     seen.push({ command, args, shell: options.shell, env: options.env });
     return spawn(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(answer('done', 'ok'))})`], { stdio: ['ignore', 'pipe', 'pipe'] });
   };
-  await runGrokTurn({ cwd: dir, prompt: 'hi', logDir: dir, spawnFn, env: { PATH: shimDir, ANTHROPIC_API_KEY: 'demo-key' } });
+  await runGrokTurn({ cwd: dir, prompt: 'hi', logDir: dir, spawnFn, tokenVars: ['CLAUDE_TOKEN_DEMO'], env: { PATH: shimDir, ANTHROPIC_API_KEY: 'demo-key', CLAUDE_CODE_OAUTH_TOKEN: 'demo', CLAUDE_TOKEN_DEMO: 'demo' } });
   expect(seen[0].env).toEqual({ PATH: shimDir });
   expect(seen).toHaveLength(1);
   expect(seen[0].shell).toBe(false);

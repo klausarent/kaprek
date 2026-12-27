@@ -22,6 +22,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadAccounts } from '../accounts/config.mjs';
 import { appendRun } from '../orchestrator/runs.mjs';
 import { EXTERNAL_RULE, wrapExternal } from '../parser/external.mjs';
 import { routeFromLegacy, stepsOf, validateRecipe } from './recipes.mjs';
@@ -320,6 +321,7 @@ export function createRelayDispatcher({
                 prompt,
                 signal,
                 logDir: path.join(dataDir, 'relay', 'logs'),
+                tokenVars: loadAccounts(dataDir).stripEnv,
               });
             })();
 

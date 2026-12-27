@@ -381,7 +381,7 @@ async function main() {
       dataDir,
       peersFor,
       snapshotFiles,
-      consultPeers: (args) => consultPeers({ ...args, askPeer: makeAskPeer({ timeoutMs: PEER_TURN_TIMEOUT_MS }), timeoutMs: PEER_TURN_TIMEOUT_MS }),
+      consultPeers: (args) => consultPeers({ ...args, askPeer: makeAskPeer({ timeoutMs: PEER_TURN_TIMEOUT_MS, dataDir }), timeoutMs: PEER_TURN_TIMEOUT_MS }),
       exec: gitExec,
     });
     return;

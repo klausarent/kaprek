@@ -566,3 +566,16 @@ test('the codex process gets the parent env without Anthropic API credentials', 
   expect(env.KAPREK_TEST_INHERITED).toBe('yes');
   expect(env).not.toHaveProperty('ANTHROPIC_API_KEY');
 });
+
+test('the codex process gets no Claude subscription token: neither the inherited one nor those accounts.json names', async () => {
+  for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_TOKEN_DEMO', 'KAPREK_TEST_INHERITED']) vi.stubEnv(name, 'demo');
+  let env;
+  try {
+    await startTurn({ cwd: 'C:/work', prompt: 'hi', tokenVars: ['CLAUDE_TOKEN_DEMO'], spawnFn: (_command, _args, options) => ((env = options.env), happyServer()) });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(env.KAPREK_TEST_INHERITED).toBe('demo');
+  expect(env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN');
+  expect(env).not.toHaveProperty('CLAUDE_TOKEN_DEMO');
+});
