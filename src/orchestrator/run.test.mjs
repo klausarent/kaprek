@@ -11,6 +11,7 @@ import { cliDenyRules } from '../policy/guards.mjs';
 import { readKnownTools } from '../harness/knownTools.mjs';
 import { writeQuota, readQuotas } from '../proxy/store.mjs';
 import { loginOrgFrom } from '../accounts/config.mjs';
+import { bindSessionAccount } from '../accounts/session.mjs';
 
 vi.mock('../accounts/config.mjs', async (original) => ({ ...(await original()), loginOrgFrom: vi.fn(() => 'demo-org-a') }));
 
@@ -1264,6 +1265,25 @@ test('removing account configuration cannot resume a bound Claude session on the
   const first = await runTurn(opts);
   fs.unlinkSync(path.join(tmpDir, 'accounts.json'));
   await expect(runTurn({ ...opts, chatId: first.chatId })).rejects.toThrow(/account/i);
+});
+
+test('without accounts.json, a chat with an old konto1 note goes on and notes nothing more', async () => {
+  bindSessionAccount(tmpDir, 'demo-old-session', 'konto1', { kind: 'login', org: 'aaaa1111-0000' });
+  const seen = [];
+  const harness = { startTurn: async (options) => {
+    seen.push(options);
+    const sessionId = options.sessionId ? 'demo-next-session' : 'demo-old-session';
+    options.onEvent({ type: 'init', sessionId });
+    return { sessionId, stopReason: 'result', error: null };
+  } };
+  const opts = { dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir };
+  const { chatId } = await runTurn(opts);
+  // What a kaprek that noted every session left behind in the chat.
+  const metaFile = path.join(tmpDir, 'chats', chatId, 'harness.json');
+  fs.writeFileSync(metaFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaFile, 'utf8')), accountId: 'konto1' }));
+  await runTurn({ ...opts, chatId });
+  expect(seen[1]).toMatchObject({ sessionId: 'demo-old-session', env: { KAPREK_ACCOUNT: 'konto1' } });
+  expect(fs.readdirSync(path.join(tmpDir, 'account-sessions'))).toHaveLength(1);
 });
 
 test('a legacy Claude session without an account mapping cannot select another account', async () => {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sessionEnv, chooseSession, bindSessionAccount, sessionAccount, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
+import { sessionEnv, chooseSession, bindSessionAccount, hasSessionBinding, sessionAccount, refreshStale, acquireProbeLock, PROBE_LOCK_STALE_MS } from './session.mjs';
 import { accountsPath } from './config.mjs';
 import { writeQuota, writePid, proxyDir } from '../proxy/store.mjs';
 
@@ -187,6 +187,53 @@ describe('chooseSession', () => {
     const probed = refreshStale({ dataDir, env: {}, envFile: null, now, probeFn: () => null });
     expect(probed).toEqual([{ id: 'konto1', result: 'none' }]);
     expect(chooseSession({ dataDir, env: {}, envFile: null, now }).pick.load).toEqual({ fiveHour: 40, sevenDay: null });
+  });
+});
+
+describe('chooseSession without accounts.json', () => {
+  let dataDir;
+  beforeEach(() => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-single-'));
+  });
+  const at = (loginOrg, extra = {}) => ({ dataDir, env: { CLAUDE_CODE_OAUTH_TOKEN: 'inherited' }, envFile: null, loginOrg, ...extra });
+
+  it.each(['aaaa1111-0000', null])('runs on the /login without an identity to note, organization %s', (loginOrg) => {
+    const s = chooseSession(at(loginOrg));
+    expect(s.pick.account.id).toBe('konto1');
+    expect(s.env).toMatchObject({ KAPREK_ACCOUNT: 'konto1' });
+    expect(s.env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(s.identity).toBeNull();
+  });
+
+  it('goes on with a session nobody noted', () => {
+    expect(chooseSession(at(null, { sessionId: 'demo-unnoted' })).env).toMatchObject({ KAPREK_ACCOUNT: 'konto1' });
+    expect(hasSessionBinding(dataDir, 'demo-unnoted')).toBe(false);
+  });
+
+  it.each(['aaaa1111-0000', 'bbbb2222-0000', null])('goes on with an old konto1 note on the /login, organization now %s', (loginOrg) => {
+    bindSessionAccount(dataDir, 'demo-old', 'konto1', { kind: 'login', org: 'aaaa1111-0000' });
+    const s = chooseSession(at(loginOrg, { sessionId: 'demo-old' }));
+    expect(s.env).toMatchObject({ KAPREK_ACCOUNT: 'konto1' });
+    expect(s.env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(s.identity).toBeNull();
+  });
+
+  it('refuses a note that names another account or a token, and a damaged one', () => {
+    bindSessionAccount(dataDir, 'demo-other', 'konto2', { kind: 'login', org: 'aaaa1111-0000' });
+    bindSessionAccount(dataDir, 'demo-token', 'konto1', { kind: 'token' });
+    bindSessionAccount(dataDir, 'demo-damaged', 'konto1', { kind: 'login', org: 'aaaa1111-0000' });
+    for (const id of ['demo-other', 'demo-token']) expect(() => chooseSession(at('aaaa1111-0000', { sessionId: id }))).toThrow(/configuration unavailable/);
+    const notes = path.join(dataDir, 'account-sessions');
+    const damaged = fs.readdirSync(notes).find((f) => fs.readFileSync(path.join(notes, f), 'utf8').includes('demo-damaged'));
+    fs.writeFileSync(path.join(notes, damaged), '{broken');
+    expect(() => chooseSession(at('aaaa1111-0000', { sessionId: 'demo-damaged' }))).toThrow(/mapping missing/);
+  });
+
+  it('a broken accounts.json is not a missing one', () => {
+    bindSessionAccount(dataDir, 'demo-old', 'konto1', { kind: 'login', org: 'aaaa1111-0000' });
+    fs.writeFileSync(accountsPath(dataDir), '{broken');
+    expect(() => chooseSession(at('aaaa1111-0000'))).toThrow(/configuration unavailable/);
+    expect(() => chooseSession(at('aaaa1111-0000', { sessionId: 'demo-old' }))).toThrow(/configuration unavailable/);
   });
 });
 

@@ -364,6 +364,42 @@ describe('kaprek accounts exec', () => {
     expect(spawned.input).toContain('session/load');
   });
 
+  describe('without accounts.json', () => {
+    beforeEach(() => fs.unlinkSync(accountsPath(dataDir)));
+    const notes = () => path.join(dataDir, 'account-sessions');
+    // The reading for konto1 in the outer beforeEach is past the threshold, not full.
+
+    it('starts, opens and loads sessions on the /login and notes none of them', async () => {
+      const code = await run(async (child) => {
+        stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}\n');
+        await tick();
+        child.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"sessionId":"demo-own"}}\n');
+        await tick();
+        stdin.write('{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"demo-unnoted"}}\n');
+        await tick();
+        finish(child);
+      });
+      expect(code).toBe(0);
+      expect(spawned.opts.env).toMatchObject({ KAPREK_ACCOUNT: 'konto1' });
+      expect(spawned.input).toContain('demo-unnoted');
+      expect(answers().filter((a) => a.error)).toEqual([]);
+      expect(await start('claude', ['--session-id', 'demo-new'])).toBe(0);
+      expect(fs.existsSync(notes())).toBe(false);
+    });
+
+    it('does not take over a token session once accounts.json appears during the run', async () => {
+      bindSessionAccount(dataDir, 'demo-token', 'konto1', { kind: 'token' });
+      await run(async (child) => {
+        fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: 'CLAUDE_TOKEN_KONTO1' }] }));
+        stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"demo-token"}}\n');
+        await tick();
+        finish(child);
+      });
+      expect(spawned.input).toBe('');
+      expect(answers().map((a) => a.id)).toEqual([1]);
+    });
+  });
+
   it('starts the command on the emptiest account, relays stdio unchanged and passes the exit code through', async () => {
     const code = await run((child) => {
       stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize"}\n');

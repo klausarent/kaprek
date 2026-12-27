@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchClaude } from './launch-claude.mjs';
 import { accountsPath } from '../accounts/config.mjs';
+import { bindSessionAccount } from '../accounts/session.mjs';
 import { writeQuota } from '../proxy/store.mjs';
 
 let dataDir, logs, spawned;
@@ -108,5 +109,40 @@ it('refuses to resume when the original token is missing, even with a usable log
   expect(spawned.opts.env.KAPREK_ACCOUNT).toBe('konto2');
   spawned = null;
   expect(await launchClaude(['--resume', id], { dataDir, loginOrg: 'demo-org-a', env: {}, envFile: null, spawnFn: fakeSpawn(), log })).toBe(5);
+  expect(spawned).toBeNull();
+});
+
+describe('without accounts.json', () => {
+  const id = '55555555-5555-4555-8555-555555555555';
+  const at = (loginOrg) => ({ dataDir, loginOrg, env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(), log });
+  const notes = () => path.join(dataDir, 'account-sessions');
+  beforeEach(() => fs.unlinkSync(accountsPath(dataDir)));
+
+  it.each(['aaaa1111-0000', null])('starts with its arguments as they are and notes nothing, organization %s', async (loginOrg) => {
+    expect(await launchClaude(['-p', 'demo'], at(loginOrg))).toBe(0);
+    expect(spawned.args).toEqual(['-p', 'demo']);
+    expect(await launchClaude(['--session-id', id], at(loginOrg))).toBe(0);
+    expect(spawned.args).toEqual(['--session-id', id]);
+    expect(fs.existsSync(notes())).toBe(false);
+  });
+
+  it.each(['aaaa1111-0000', 'bbbb2222-0000', null])('resumes a session with an old konto1 note and one without, organization %s', async (loginOrg) => {
+    bindSessionAccount(dataDir, id, 'konto1', { kind: 'login', org: 'aaaa1111-0000' });
+    expect(await launchClaude(['--resume', id], at(loginOrg))).toBe(0);
+    expect(spawned.args).toEqual(['--resume', id]);
+    expect(await launchClaude(['--resume', 'demo-unnoted'], at(loginOrg))).toBe(0);
+    expect(spawned.args).toEqual(['--resume', 'demo-unnoted']);
+    expect(fs.readdirSync(notes())).toHaveLength(1);
+  });
+
+  it('does not resume a session of another account', async () => {
+    bindSessionAccount(dataDir, id, 'konto2', { kind: 'token' });
+    expect(await launchClaude(['--resume', id], at('aaaa1111-0000'))).toBe(5);
+    expect(spawned).toBeNull();
+  });
+});
+
+it('with accounts.json, an unknown organization still refuses a start on the /login', async () => {
+  expect(await launchClaude([], { dataDir, loginOrg: null, env: { PATH: '' }, envFile: null, spawnFn: fakeSpawn(), log })).toBe(5);
   expect(spawned).toBeNull();
 });

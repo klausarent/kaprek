@@ -27,14 +27,19 @@ export async function launchClaude(args, { dataDir, env = process.env, envFile =
   }
   const sessionId = resumeId ?? newId ?? randomUUID();
   let session;
+  let noted = false;
   try {
     session = chooseSession({ dataDir, env, envFile, loginOrg, now, sessionId: resumeId });
-    if (session.env) bindSessionAccount(dataDir, sessionId, session.pick.account.id, session.identity);
+    // No identity without accounts.json: one account, nothing to note.
+    if (session.env && session.identity) {
+      bindSessionAccount(dataDir, sessionId, session.pick.account.id, session.identity);
+      noted = true;
+    }
   } catch (err) {
     log(`kaprek: Kontowahl oder Session-Zuordnung gescheitert (${err.message}), Start verweigert`);
     return 5;
   }
-  if (!resumeId && !newId) args = ['--session-id', sessionId, ...args];
+  if (noted && !resumeId && !newId) args = ['--session-id', sessionId, ...args];
   const { pick } = session;
   if (!session.env) {
     if (pick.exhausted) log(`kaprek: alle Claude-Konten voll. Frühestens frei: ${pick.retryAt ?? 'unbekannt'}`);

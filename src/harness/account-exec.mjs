@@ -304,7 +304,7 @@ export async function execWithAccount(command, args, {
   }
   if (!session?.env) return pick?.exhausted ? 4 : 5;
   try {
-    if (newId) bindSessionAccount(dataDir, newId, accountId, session.identity);
+    if (newId && session.identity) bindSessionAccount(dataDir, newId, accountId, session.identity);
   } catch (err) {
     log(`kaprek: Session-Zuordnung gescheitert (${err.message}), Start verweigert`);
     return 5;
@@ -351,7 +351,8 @@ export async function execWithAccount(command, args, {
     const requireOwn = (sessionId) => {
       if (typeof sessionId !== 'string' || !sessionId) throw new Error('Claude session ID missing or unreadable');
       const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
-      if (!bound.env || bound.pick.account.id !== accountId) throw new Error('Claude session account unavailable or different');
+      // `identity` differs when accounts.json came or went during the run.
+      if (!bound.env || bound.pick.account.id !== accountId || !bound.identity !== !session.identity) throw new Error('Claude session account unavailable or different');
       opened.add(sessionId);
     };
     // Throws when this request must not reach the child. `sessionId` and
@@ -511,7 +512,7 @@ export async function execWithAccount(command, args, {
           newRequests.delete(msg.id);
           if (!msg.error) {
             if (typeof msg.result?.sessionId !== 'string' || !msg.result.sessionId) throw new Error('ACP new session ID missing');
-            bindSessionAccount(dataDir, msg.result.sessionId, accountId, session.identity);
+            if (session.identity) bindSessionAccount(dataDir, msg.result.sessionId, accountId, session.identity);
             opened.add(msg.result.sessionId);
           }
         }

@@ -182,18 +182,26 @@ export function bindSessionAccount(dataDir, sessionId, accountId, identity) {
   }
 }
 
-/** Load accounts, check credentials, read the windows (fresh ones with `probe`), pick, and build the env. */
+/**
+ * Load accounts, check credentials, read the windows (fresh ones with `probe`), pick, and build the env.
+ * `identity` is null without accounts.json: there is one account, the /login,
+ * and callers note nothing about the session.
+ */
 export function chooseSession({ dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), loginOrg = loginOrgFrom(), probe = false, probeFn, sessionId } = {}) {
-  const binding = sessionId ? sessionBinding(dataDir, sessionId) : null;
-  const accountId = binding?.accountId;
   const { accounts, thresholds, staleMinutes, configured, stripEnv = [] } = loadAccounts(dataDir);
-  if ((!configured && fs.existsSync(accountsPath(dataDir))) || (accountId && !configured)) throw new Error('Claude account configuration unavailable');
+  const single = !configured && !fs.existsSync(accountsPath(dataDir));
+  const binding = sessionId && (!single || hasSessionBinding(dataDir, sessionId)) ? sessionBinding(dataDir, sessionId) : null;
+  const accountId = binding?.accountId;
+  // Without accounts.json, konto1 is the /login. A note naming it was written
+  // by a kaprek that noted every session. Any other note needs its account back.
+  const onLogin = !binding || (accountId === accounts[0].id && binding.identity?.kind === 'login');
+  if (!configured && !(single && onLogin)) throw new Error('Claude account configuration unavailable');
   const candidates = accountId ? accounts.filter((a) => a.id === accountId) : accounts;
   const { tokens, usable, unusable, reasons } = credentials(accounts, { env, envFile, loginOrg });
   const identityFor = (account) => tokens.get(account.id)
     ? { kind: 'token', ...(account.org ? { org: account.org } : {}) }
     : { kind: 'login', org: loginOrg?.toLowerCase() || null };
-  if (binding) {
+  if (binding && !single) {
     const account = candidates[0];
     const current = account && usable.has(account.id) ? identityFor(account) : null;
     const why = !account ? 'it is no longer in accounts.json'
@@ -212,5 +220,5 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   const proxyPort = pid && isAlive(pid.pid) ? pid.port : null;
   const strip = [...new Set([...stripEnv, ...accounts.map((a) => a.tokenEnv).filter(Boolean)])];
   const sessionEnvironment = pick.account ? sessionEnv({ base: env, account: pick.account, token: tokens.get(pick.account.id), proxyPort, strip }) : null;
-  return { pick, env: sessionEnvironment, identity: pick.account ? identityFor(pick.account) : null, unusable, proxyPort, probed };
+  return { pick, env: sessionEnvironment, identity: pick.account && !single ? identityFor(pick.account) : null, unusable, proxyPort, probed };
 }

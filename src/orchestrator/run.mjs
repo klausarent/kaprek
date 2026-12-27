@@ -695,7 +695,8 @@ export async function runTurn({
       const session = chooseSession({ dataDir, sessionId: priorSessionId });
       if (!session.env) throw new Error('Claude session account unavailable or exhausted; start refused');
       accountEnv = session.env;
-      accountId = session.pick.account.id;
+      // No identity without accounts.json: an earlier note was read, none is written.
+      if (session.identity) accountId = session.pick.account.id;
       accountIdentity = session.identity;
       if (accountIdentity?.kind === 'login' && !accountIdentity.org) throw new Error('Claude login identity unknown; start refused');
     }
