@@ -23,9 +23,11 @@ import {
   newAttemptId,
   attemptKey,
 } from './store.mjs';
-import { openTab, tabEnv, PATHS } from '../resume/launch.mjs';
+import { openTab, tabEnv, tabWithout, PATHS } from '../resume/launch.mjs';
+import { loadAccounts } from '../accounts/config.mjs';
 import { redactSecrets } from '../parser/parse.mjs';
 import { resolveCli } from '../harness/claude-code.mjs';
+import { API_CREDENTIALS } from '../harness/turn-env.mjs';
 
 export const ACCOUNT_MODES = ['login', 'auto'];
 const TAB_GAP_MS = 700; // wt needs a breath between tabs, or they land in new windows
@@ -36,21 +38,10 @@ const CLI_ENTRY = fileURLToPath(new URL('../../bin/cli.mjs', import.meta.url));
 // token of the account the server happened to be started under (`kaprek
 // claude` exports it), nor that session's proxy route and account tag — and
 // no API key or bearer token either: both outrank the login in Claude Code.
-const LOGIN_CREDENTIALS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
-const LOGIN_PREAMBLE = [
-  `Remove-Item -LiteralPath ${LOGIN_CREDENTIALS.map((n) => `'Env:${n}'`).join(',')} -ErrorAction SilentlyContinue`,
-  "if ($env:KAPREK_ACCOUNT) { Remove-Item -LiteralPath 'Env:ANTHROPIC_BASE_URL','Env:ANTHROPIC_CUSTOM_HEADERS','Env:KAPREK_ACCOUNT' -ErrorAction SilentlyContinue }",
-];
+const LOGIN_CREDENTIALS = ['CLAUDE_CODE_OAUTH_TOKEN', ...API_CREDENTIALS];
 
 export function loginEnv(base = process.env) {
-  const env = tabEnv(base);
-  for (const name of LOGIN_CREDENTIALS) delete env[name];
-  if (env.KAPREK_ACCOUNT) {
-    delete env.ANTHROPIC_BASE_URL;
-    delete env.ANTHROPIC_CUSTOM_HEADERS;
-    delete env.KAPREK_ACCOUNT;
-  }
-  return env;
+  return tabWithout(LOGIN_CREDENTIALS, base).env;
 }
 
 /** Letters, digits, space and ._- only — the one piece of session text that reaches a command line. */
@@ -117,12 +108,13 @@ export function buildStartFile(h, { key, switchId }) {
  * What would be run for one handover — the testable half of a start.
  * `login` runs claude itself on whatever account is logged in; `auto` runs
  * `kaprek claude`, which picks the account with the most room and sets its
- * token inside its own process (never in an argument or a file).
+ * token inside its own process (never in an argument or a file). `tokenVars`:
+ * the token variables accounts.json names, kept from a `login` session.
  */
-export function buildStartCommand({ pointer, account = 'login', skip = true, claudePath = PATHS.claude, nodePath = process.execPath, cliPath = CLI_ENTRY }) {
+export function buildStartCommand({ pointer, account = 'login', skip = true, tokenVars = [], claudePath = PATHS.claude, nodePath = process.execPath, cliPath = CLI_ENTRY }) {
   const flags = skip ? ['--dangerously-skip-permissions'] : [];
   if (account === 'auto') return { exe: nodePath, args: [cliPath, 'claude', ...flags, pointer], preamble: [], env: tabEnv() };
-  return { exe: claudePath, args: [...flags, pointer], preamble: LOGIN_PREAMBLE, env: loginEnv() };
+  return { exe: claudePath, args: [...flags, pointer], ...tabWithout([...LOGIN_CREDENTIALS, ...tokenVars]) };
 }
 
 function resolveIds(sw, ids) {
@@ -191,7 +183,7 @@ export async function startHandovers(
       const key = attemptKey(h.handoverId, attemptId);
       const startFile = startFilePath(dataDir, key);
       const pointer = buildPointer({ title, key, startFile });
-      const { exe, args, preamble, env } = buildStartCommand({ pointer, account, skip, claudePath });
+      const { exe, args, preamble, env } = buildStartCommand({ pointer, account, skip, claudePath, tokenVars: loadAccounts(dataDir).stripEnv });
       const base = { handoverId: h.handoverId, title, cwd: h.cwd, startFile, command: [path.basename(exe || 'claude'), ...args.map((a) => (a === pointer ? `"${a}"` : a))].join(' ') };
 
       const refuse = !h.cwd || !isDirectory(h.cwd) ? `working directory does not exist: ${h.cwd ?? '(none recorded)'}`

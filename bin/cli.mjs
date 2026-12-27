@@ -439,7 +439,7 @@ async function main() {
     setResumeCacheDir(path.join(dataDir, 'resume-cache'));
     process.exitCode = await runResumeCommand(argv.slice(1), {
       scanAll: (opts) => scanResumeSessions({ ...opts, dataDir }),
-      resumeSession: (session, opts) => launchResumeSession(session, { ...opts, launchDir: path.join(dataDir, 'resume-cache', 'launch') }),
+      resumeSession: (session, opts) => launchResumeSession(session, { ...opts, dataDir, launchDir: path.join(dataDir, 'resume-cache', 'launch') }),
     });
     return;
   }
