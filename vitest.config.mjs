@@ -34,6 +34,8 @@ const SLOW_FILES = [
   'src/harness/account-exec.test.mjs',
   'src/artifacts/preserve.test.mjs',
   'src/accounts/session.test.mjs',
+  // Boots a server and starts real child processes.
+  'src/accounts/wiring.test.mjs',
   'src/cli/hooks.test.mjs',
   'src/memory/sync.test.mjs',
   // Reads every source file; 12.0 s and 26.1 s in two later full runs.
