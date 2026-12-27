@@ -3,7 +3,7 @@
 // directory. Test secrets are assembled from string concatenation so they
 // never appear as a literal in the repo (GitHub push protection).
 // Run: npx vitest run src/artifacts
-import { test, expect, beforeEach, afterEach } from 'vitest';
+import { test, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -233,22 +233,22 @@ test('criterion 5b: a failed copy attempt leaves the previous copy byte-identica
   // Make the original bigger and newer so a rewrite is attempted; the
   // rename then fails because the destination path is a directory. The
   // previous copy must survive byte-identical and no temp file may be left.
-  fs.writeFileSync(sessionFile, JSON.stringify(envelope({ sessionId: 'sess-5b', content: 'longer content here now' })) + '\n', 'utf8');
+  // Use genuinely longer content than the seed (49 chars) so the size comparison
+  // actually triggers a rewrite attempt.
+  fs.writeFileSync(sessionFile, JSON.stringify(envelope({ sessionId: 'sess-5b', content: 'longer content here now ' + 'x'.repeat(200) })) + '\n', 'utf8');
   const newMtime = new Date(Date.now() + 60_000);
   fs.utimesSync(sessionFile, newMtime, newMtime);
 
   const dest = preservedPath('proj-a', 'sess-5b');
-  fs.rmSync(dest, { force: true });
-  fs.mkdirSync(dest, { recursive: true }); // blocks rename over it
+  const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('ENOSPC'); });
   try {
     await expect(preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' })).rejects.toThrow();
   } finally {
-    fs.rmSync(dest, { recursive: true, force: true });
-    fs.writeFileSync(dest, firstCopy, 'utf8');
+    renameSpy.mockRestore();
   }
   expect(fs.readFileSync(preservedPath('proj-a', 'sess-5b'), 'utf8')).toBe(firstCopy);
   const dir = path.dirname(dest);
-  expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp-'))).toEqual([]);
+  expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp-'))).toEqual([]);
 });
 
 // --- criterion 7: second run without changes writes nothing ----------------------

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import readline from 'node:readline';
 import { redactSecrets } from '../parser/parse.mjs';
 
@@ -44,6 +45,10 @@ function readManifest(manifestPath) {
   try {
     const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (parsed && Array.isArray(parsed.files)) return parsed;
+    // Transcript manifests carry a flat top-level shape (original/subagents),
+    // not a `files` array — treat them as having no `files` rather than
+    // dropping the whole manifest.
+    if (parsed && (parsed.original || parsed.subagents)) return { files: [], ...parsed };
   } catch {
     // Missing or corrupt manifest — treat as "nothing preserved yet" rather
     // than blocking the sweep; it gets rebuilt below.
@@ -339,26 +344,37 @@ function redactJsonStrings(value) {
  *    rolled-back transcript must not shrink the archive, criterion 5);
  *  - the copy is written to a temp file that does not end in .jsonl and
  *    renamed over the target, so a failed attempt leaves the previous copy
- *    byte-identical (criterion 5).
+ *    byte-identical (criterion 5);
+ *  - mtime is set on the temp file BEFORE rename, so an interrupted run never
+ *    leaves a copy that looks newer than the original (point 6);
+ *  - `pipeline` with an async generator handles backpressure and propagates
+ *    write errors (ENOSPC etc.) instead of dropping them, so a full disk no
+ *    longer kills the process (point 1).
  */
-async function preserveOneTranscript(srcPath, destPath) {
+async function preserveOneTranscript(srcPath, destPath, manifestEntry = null) {
   let stat;
   try {
     stat = fs.statSync(srcPath);
   } catch {
     return null; // source vanished between scan and preserve — nothing to copy
   }
-
-  try {
-    const existing = fs.statSync(destPath);
-    const delta = stat.mtimeMs - existing.mtimeMs;
-    // Tolerate fs mtime rounding (Windows/NTFS can differ by sub-ms ticks).
-    if (Math.abs(delta) < 2) return null; // already current
-    if (delta < 0) return null; // older original: keep the copy
-  } catch {
-    // no copy yet — proceed
+ 
+  // A manifest entry describes the original's state; the copy must exist
+  // too, otherwise it is (re)created even if the original is unchanged
+  // (point 2: size+mtime comparison; point 3: subagent copies checked
+  // independently of the main file).
+  let copyExists = true;
+  try { fs.statSync(destPath); } catch { copyExists = false; }
+  if (manifestEntry) {
+    if (copyExists && manifestEntry.size === stat.size && Math.abs(manifestEntry.mtimeMs - stat.mtimeMs) < 2) return null; // both equal: nothing
+    if (manifestEntry.size > stat.size || manifestEntry.mtimeMs > stat.mtimeMs + 2) return null; // smaller/older original: keep copy
+  } else if (copyExists) {
+    // fallback: mtime of copy
+    const delta = stat.mtimeMs - fs.statSync(destPath).mtimeMs;
+    if (Math.abs(delta) < 2) return null;
+    if (delta < 0) return null;
   }
-
+ 
   const wholeJson = srcPath.endsWith('.meta.json');
   const tempPath = `${destPath}.tmp-${process.pid}-${Date.now()}`;
   try {
@@ -369,27 +385,26 @@ async function preserveOneTranscript(srcPath, destPath) {
       fs.writeFileSync(tempPath, `${JSON.stringify(redactJsonStrings(parsed), null, 2)}\n`, 'utf8');
     } else {
       const out = fs.createWriteStream(tempPath, { encoding: 'utf8' });
-      const rl = readline.createInterface({
-        input: fs.createReadStream(srcPath, { encoding: 'utf8' }),
-        crlfDelay: Infinity,
-      });
-      for await (const line of rl) {
-        if (!line.trim()) { omittedLines += 1; continue; }
-        try {
-          out.write(`${JSON.stringify(redactJsonStrings(JSON.parse(line)))}\n`);
-        } catch {
-          omittedLines += 1; // unparseable line: dropped from the copy, counted in the manifest
+      const state = { omittedLines: 0 };
+      async function* lines() {
+        const rl = readline.createInterface({
+          input: fs.createReadStream(srcPath, { encoding: 'utf8' }),
+          crlfDelay: Infinity,
+        });
+        for await (const line of rl) {
+          if (!line.trim()) { state.omittedLines += 1; continue; }
+          try {
+            yield `${JSON.stringify(redactJsonStrings(JSON.parse(line)))}\n`;
+          } catch {
+            state.omittedLines += 1; // unparseable line: dropped from the copy, counted in the manifest
+          }
         }
       }
-      out.end();
-      await new Promise((resolve, reject) => {
-        out.on('close', resolve);
-        out.on('error', reject);
-        rl.on('error', reject);
-      });
+      await pipeline(lines(), out);
+      omittedLines = state.omittedLines;
     }
+    fs.utimesSync(tempPath, stat.atime, stat.mtime); // point 6: mtime before rename
     fs.renameSync(tempPath, destPath);
-    fs.utimesSync(destPath, stat.atime, stat.mtime);
     return { size: stat.size, mtimeMs: stat.mtimeMs, omittedLines };
   } catch (err) {
     try { fs.unlinkSync(tempPath); } catch { /* temp already gone */ }
@@ -410,45 +425,62 @@ export async function preserveTranscript(jsonlPath, dataDir, { slug } = {}) {
   const preservedRoot = path.join(dataDir, 'preserved', slug);
   const mainDest = path.join(preservedRoot, `${sessionId}.jsonl`);
 
-  const main = await preserveOneTranscript(jsonlPath, mainDest);
   const manifestPath = path.join(preservedRoot, `${sessionId}.manifest.json`);
+  const old = readManifest(manifestPath);
+  // Transcript manifests carry `original` for the main file; subagents live in
+  // `files` as `{ relPath, size, mtimeMs, omittedLines }` (point 4).
+  const mainEntry = old.original ?? null;
+
+  const main = await preserveOneTranscript(jsonlPath, mainDest, mainEntry);
+
+  // Subagents checked on every run (point 3), not only when main changed.
+  const subagentsDir = path.join(transcriptDir, sessionId, 'subagents');
+  let entries = [];
+  try {
+    entries = fs.readdirSync(subagentsDir);
+  } catch {
+    // no subagents dir — nothing to preserve
+  }
+  const subagentResults = [];
+  const filesManifest = [];
+  if (main) {
+    filesManifest.push({ relPath: `${sessionId}.jsonl`, size: main.size, mtimeMs: main.mtimeMs, omittedLines: main.omittedLines });
+  } else {
+    const mEntry = old.files?.find((f) => f.relPath === `${sessionId}.jsonl`) ?? old.original;
+    if (mEntry) filesManifest.push({ relPath: `${sessionId}.jsonl`, ...mEntry });
+  }
+  for (const fileName of entries) {
+    const isTranscript = fileName.endsWith('.jsonl');
+    const isMeta = fileName.startsWith('agent-') && fileName.endsWith('.meta.json');
+    if (!isTranscript && !isMeta) continue;
+    const src = path.join(subagentsDir, fileName);
+    const dest = path.join(preservedRoot, sessionId, 'subagents', fileName);
+    const subEntry = old.files?.find((f) => f.relPath === `subagents/${fileName}`);
+    try {
+      const r = await preserveOneTranscript(src, dest, subEntry ?? null);
+      if (r) {
+        subagentResults.push({ file: fileName });
+        filesManifest.push({ relPath: `subagents/${fileName}`, size: r.size, mtimeMs: r.mtimeMs, omittedLines: r.omittedLines });
+      } else {
+        subagentResults.push({ file: fileName });
+        if (subEntry) filesManifest.push({ ...subEntry });
+      }
+    } catch (err) {
+      subagentResults.push({ file: fileName, error: err.message });
+    }
+  }
+
   const manifest = {
     sessionId,
     projectSlug: slug,
-    original: main
-      ? { size: main.size, mtimeMs: main.mtimeMs }
-      : readManifest(manifestPath).original ?? null,
-    omittedLines: main ? main.omittedLines : readManifest(manifestPath).omittedLines ?? 0,
-    preservedAt: main ? new Date().toISOString() : readManifest(manifestPath).preservedAt ?? null,
+    original: main ? { size: main.size, mtimeMs: main.mtimeMs } : (old.original ?? null),
+    omittedLines: main ? main.omittedLines : (old.omittedLines ?? 0),
+    preservedAt: main ? new Date().toISOString() : (old.preservedAt ?? null),
+    files: filesManifest,
   };
-  if (main) {
+  if (main || entries.length) {
     fs.mkdirSync(preservedRoot, { recursive: true });
     writeManifestAtomic(manifestPath, manifest);
-  }
-
-  // Subagents are only walked when the main copy was (re)written — an
-  // unchanged session must not re-read its subagent tree at all.
-  const subagents = [];
-  if (main) {
-    const subagentsDir = path.join(transcriptDir, sessionId, 'subagents');
-    let entries = [];
-    try {
-      entries = fs.readdirSync(subagentsDir);
-    } catch {
-      // no subagents dir — nothing to preserve
-    }
-    for (const fileName of entries) {
-      const isTranscript = fileName.endsWith('.jsonl');
-      const isMeta = fileName.startsWith('agent-') && fileName.endsWith('.meta.json');
-      if (!isTranscript && !isMeta) continue;
-      try {
-        await preserveOneTranscript(path.join(subagentsDir, fileName), path.join(preservedRoot, sessionId, 'subagents', fileName));
-        subagents.push({ file: fileName });
-      } catch (err) {
-        // One unreadable subagent must not fail the session — recorded in the result.
-        subagents.push({ file: fileName, error: err.message });
-      }
-    }
   }
 
   return {
@@ -457,7 +489,7 @@ export async function preserveTranscript(jsonlPath, dataDir, { slug } = {}) {
     preservedPath: mainDest,
     changed: Boolean(main),
     omittedLines: manifest.omittedLines,
-    subagents,
+    subagents: subagentResults,
   };
 }
 

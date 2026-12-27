@@ -476,11 +476,15 @@ async function handleReindex(res, rootDir, dataDir, importSqlite, tmpRoot) {
         project.sessions.map((session) => ({ jsonlPath: session.file, projectSlug: project.projectSlug })),
       );
       let copied = 0;
+      let skipped = 0;
+      let failed = 0;
       for (const session of sessions) {
         const r = await preserveTranscriptBestEffort(session.jsonlPath, dataDir, { slug: session.projectSlug });
-        if (r) copied += 1;
+        if (r === null) { failed += 1; continue; }
+        if (r.changed) copied += 1;
+        else skipped += 1;
       }
-      preserved = { copied, skipped: sessions.length - copied };
+      preserved = { copied, skipped, failed };
     }
   } catch {
     // best-effort — a preservation failure must not break the reindex response
