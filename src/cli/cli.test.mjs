@@ -103,6 +103,33 @@ test('--help prints usage (including --no-redact) and exits 0', async () => {
   expect(stdout).toContain('--dir');
 });
 
+test('update --help prints Update usage and exits 0', async () => {
+  const child = runCli(['update', '--help']);
+  const { code, stdout } = await collectRun(child);
+  expect(code).toBe(0);
+  expect(stdout).toContain('kaprek update');
+  expect(stdout).toContain('--check');
+  expect(stdout).not.toContain('Asking the npm registry');
+});
+
+test('update -h prints Update usage and exits 0', async () => {
+  const child = runCli(['update', '-h']);
+  const { code, stdout } = await collectRun(child);
+  expect(code).toBe(0);
+  expect(stdout).toContain('kaprek update');
+  expect(stdout).toContain('--check');
+});
+
+test('update --chek exits 1, prints English error + usage, never the registry', async () => {
+  const child = runCli(['update', '--chek']);
+  const { code, stdout, stderr } = await collectRun(child);
+  expect(code).toBe(1);
+  const out = stdout + stderr;
+  expect(out).toContain('Unknown update argument');
+  expect(out).toContain('kaprek update');
+  expect(out).not.toContain('Asking the npm registry');
+});
+
 test('an invalid --dir value exits 1 and prints the parser error', async () => {
   const child = runCli(['--dir', '--no-open']);
   const { code, stderr } = await collectRun(child);
