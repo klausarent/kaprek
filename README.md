@@ -25,7 +25,7 @@ npx kaprek
 
 No install and no config for kaprek itself, and it has no account of its own. Ctrl+C stops the server.
 
-Viewing transcripts needs nothing else. Chat and triggers need the `claude` CLI installed and signed in — kaprek runs your CLI and never asks for an API key. It also takes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` out of every turn it starts: Claude Code prefers them over your login, so a key left in the shell would be billed for every turn.
+Viewing transcripts needs nothing else. Chat and triggers need the `claude` CLI installed and signed in — kaprek runs your CLI and never asks for an API key. It also takes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` out of every turn it starts and every session it reopens: Claude Code prefers them over your login, so a key left in the shell would be billed for every turn.
 
 ## How you work with it: zero steps
 
@@ -722,7 +722,9 @@ Control (Anthropic's limitation for such tokens).
    data dir but are logged in to different accounts.
 3. `kaprek accounts` shows each account's 5h/7d windows and the next pick;
    `kaprek claude [args]` starts Claude Code on it. kaprek's own chat and
-   trigger turns pick the same way. Scripts ask `kaprek accounts pick --json`
+   trigger turns and the Claude peer of the council pick the same way. codex,
+   grok and every other CLI kaprek starts get none of the token variables
+   named here. Scripts ask `kaprek accounts pick --json`
    (the account id and the name of its token variable, never the token).
 
 An account is picked while its 5-hour window is under 90 % and its 7-day
@@ -746,15 +748,22 @@ and about three seconds. Accounts known to be full until a later reset are
 not probed.
 
 A session stays on the account that started it. kaprek notes the account per
-session under `<dataDir>/account-sessions/`: session id, account id and, for a
-`/login` account, its organization id. No token is written. The next
-turn in the same chat, `kaprek claude --resume <id>` and `kaprek accounts exec`
-continue on that account. They refuse when it is full, when its token is
-missing, or when the machine is logged in to another organization.
-`kaprek claude` also refuses `--continue`, `--fork-session` and `--resume`
-without an id, because none of them says which session is meant. Sessions from
-before this version have no note: open them with plain `claude --resume <id>`,
-and start a new chat in kaprek.
+session under `<dataDir>/account-sessions/`: session id, account id and the
+organization id (for a token account the `org` from `accounts.json`, if it has
+one). No token is written. The next turn in the same chat,
+`kaprek claude --resume <id>`, `kaprek accounts exec` and
+[`kaprek resume`](#resume-after-a-crash-kaprek-resume) continue on that
+account. They refuse, and say why, when it is full, when its token is missing,
+or when the machine is logged in to another organization. An account with both
+`org` and `tokenEnv` survives a `/login` to another organization: its sessions
+go on with the token.
+
+`kaprek claude` and `kaprek accounts exec` also refuse whatever continues a
+session without naming it by its id: `--continue`, `--fork-session`,
+`--from-pr`, `--teleport`, `--cloud`, `--resume` without an id, `claude attach`
+and `claude respawn`. Run plain `claude` for those. Sessions from before this
+version have no note: open them with plain `claude --resume <id>`, and start a
+new chat in kaprek.
 
 ## Starting and stopping
 
@@ -762,7 +771,7 @@ kaprek starts itself: once its SessionStart hook is installed (see [Claude Code 
 
 ## Resume after a crash (`kaprek resume`)
 
-Windows Terminal dies, twenty sessions with it. kaprek reads the session stores of all four engines — `~/.claude/projects`, `~/.codex/sessions`, `~/.grok/sessions`, `~/.kimi-code/sessions` — and reopens them as terminal tabs, one `wt` tab per session, with the engine's own resume command (`claude --resume <id>`, `codex resume <id>`, and so on).
+Windows Terminal dies, twenty sessions with it. kaprek reads the session stores of all four engines — `~/.claude/projects`, `~/.codex/sessions`, `~/.grok/sessions`, `~/.kimi-code/sessions` — and reopens them as terminal tabs, one `wt` tab per session, with the engine's own resume command (`claude --resume <id>`, `codex resume <id>`, and so on). A Claude session with a noted account ([several subscriptions](#several-claude-subscriptions-kaprek-accounts-kaprek-claude)) opens through `kaprek claude --resume <id>` and stays on that account; any other Claude session runs on the `/login`.
 
 `~/.claude/projects` holds more than terminal sessions — every headless/cron run through kaprek's own engines lands there too, and looks like a session someone could resume even though nobody ever will. By default, `kaprek resume` only lists claude sessions that showed up in the terminal-session ledger (`<dataDir>/ledger/sessions.jsonl`, written by the SessionStart/SessionEnd hooks — see [SessionEnd](#sessionend-closing-the-ledger-entry) below); a headless run that never touched those hooks stays hidden. `--unfiltered` (`?unfiltered=1` on the route) turns that off and shows everything, exactly as before this filter existed. Other engines (codex, grok, kimi) have no ledger concept and are never filtered.
 

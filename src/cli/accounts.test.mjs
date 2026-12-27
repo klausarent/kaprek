@@ -99,6 +99,8 @@ describe('kaprek accounts exec', () => {
     expect(await runAccountsCommand(['exec', '--json', '--', 'node'], { dataDir, env: {}, envFile: null, log, execFn, errorLog: (l) => errors.push(l) })).toBe(1);
     expect(lines).toEqual([]);
     expect(errors.join('\n')).toMatch(/accounts exec/);
+    // The help must not promise a start on the /login: exec refuses instead.
+    expect(errors.join('\n')).toMatch(/starts nothing when every account is full \(exit 4\)[\s\S]*\(exit 5\)/);
   });
 });
 
