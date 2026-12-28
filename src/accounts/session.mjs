@@ -177,35 +177,48 @@ export function sameIdentity(saved, current) {
   // A token names its organization only by the prefix in accounts.json.
   const token = saved?.kind === 'login' ? current : saved;
   if (logins.length === 1) return Boolean(token?.org) && logins[0].org.startsWith(token.org);
-  if (!saved?.org || !current?.org) return true;
+  if (!saved?.org) return true;
+  // The organization was dropped from accounts.json: the token there now may
+  // be another subscription's.
+  if (!current?.org) return false;
   return saved.org.startsWith(current.org) || current.org.startsWith(saved.org);
 }
 
+/** Notes the account of a session. True when this call wrote the note, false when the same one was there. */
 export function bindSessionAccount(dataDir, sessionId, accountId, identity) {
   if (identity?.kind === 'login' && !identity.org) throw new Error('Claude login identity unknown; session binding refused');
   const file = bindingPath(dataDir, sessionId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   try {
     fs.writeFileSync(file, JSON.stringify({ sessionId, accountId, identity }), { flag: 'wx' });
+    return true;
   } catch (err) {
     if (err.code !== 'EEXIST') throw err;
     if (sessionAccount(dataDir, sessionId) !== accountId) throw new Error('Claude session account cannot change');
     if (!sameIdentity(sessionBinding(dataDir, sessionId).identity, identity)) throw new Error('Claude login identity cannot change');
+    return false;
   }
+}
+
+/** Takes back the note this process wrote for a session that then never started. */
+export function dropSessionBinding(dataDir, sessionId) {
+  fs.rmSync(bindingPath(dataDir, sessionId), { force: true });
 }
 
 /**
  * Note the account of a session Claude Code opened itself. After /clear and
  * /branch the same process goes on under a new session ID, so the new session
  * is on the account the process was started with. `env` is the environment of
- * the SessionStart hook, which Claude Code hands down. Without accounts.json,
- * or in a session kaprek did not start, there is nothing to note.
+ * the SessionStart hook, which Claude Code hands down. It also says in which
+ * data directory the session was noted: `accounts exec --data-dir` names one
+ * the hook does not hear of. Without accounts.json, or in a session kaprek did
+ * not start, there is nothing to note.
  */
 export function bindFollowUpSession(dataDir, sessionId, { env = process.env } = {}) {
-  if (!env.KAPREK_ACCOUNT || !env[IDENTITY_VAR] || !fs.existsSync(accountsPath(dataDir))) return false;
-  const { kind, org } = JSON.parse(env[IDENTITY_VAR]);
-  if (!['login', 'token'].includes(kind)) return false;
-  bindSessionAccount(dataDir, sessionId, env.KAPREK_ACCOUNT, { kind, ...(org ? { org } : {}) });
+  if (!env.KAPREK_ACCOUNT || !env[IDENTITY_VAR]) return false;
+  const { kind, org, dataDir: notedIn = dataDir } = JSON.parse(env[IDENTITY_VAR]);
+  if (!['login', 'token'].includes(kind) || !fs.existsSync(accountsPath(notedIn))) return false;
+  bindSessionAccount(notedIn, sessionId, env.KAPREK_ACCOUNT, { kind, ...(org ? { org } : {}) });
   return true;
 }
 
@@ -237,6 +250,7 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
       : current.kind === 'login' && !current.org ? 'the organization of the /login on this machine is unknown'
       : sameIdentity(binding.identity, current) ? null
       : !binding.identity?.org ? 'the session was saved without its organization'
+      : !current.org ? 'accounts.json names no organization for it, and the session was saved with one'
       : 'the organization behind it is not the one the session started on';
     if (why) throw new Error(`the session belongs to account ${accountId}, whose identity cannot be confirmed: ${why}`);
   }
@@ -247,6 +261,6 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   const proxyPort = pid && isAlive(pid.pid) ? pid.port : null;
   const strip = [...new Set([...stripEnv, ...accounts.map((a) => a.tokenEnv).filter(Boolean)])];
   const identity = pick.account && !single ? identityFor(pick.account) : null;
-  const sessionEnvironment = pick.account ? sessionEnv({ base: env, account: pick.account, token: tokens.get(pick.account.id), proxyPort, strip, identity }) : null;
+  const sessionEnvironment = pick.account ? sessionEnv({ base: env, account: pick.account, token: tokens.get(pick.account.id), proxyPort, strip, identity: identity && { ...identity, dataDir: path.resolve(dataDir) } }) : null;
   return { pick, env: sessionEnvironment, identity, unusable, proxyPort, probed };
 }

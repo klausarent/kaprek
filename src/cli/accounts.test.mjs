@@ -59,6 +59,25 @@ describe('kaprek accounts', () => {
   });
 });
 
+describe('an accounts.json that cannot be used', () => {
+  const opts = () => ({ dataDir, env: {}, envFile: null, loginOrg: 'aaaa1111-0000', log, probeFn: () => { throw new Error('must not probe'); } });
+  it.each(['{broken', '{"accounts":[]}'])('%s: names no account and does not offer the /login instead', async (text) => {
+    fs.writeFileSync(accountsPath(dataDir), text);
+    expect(await runAccountsCommand(['pick', '--json', '--probe'], opts())).toBe(5);
+    expect(JSON.parse(lines.join(''))).toMatchObject({ id: null, tokenEnv: null, exhausted: false, reason: expect.stringMatching(/accounts\.json/), probed: [] });
+    lines = [];
+    expect(await runAccountsCommand(['--probe'], opts())).toBe(0);
+    expect(lines.join('\n')).toContain(accountsPath(dataDir));
+    expect(lines.join('\n')).not.toMatch(/konto1|Kein accounts\.json|Nächste Session/);
+  });
+
+  it('a missing one still means the /login', async () => {
+    fs.unlinkSync(accountsPath(dataDir));
+    expect(await runAccountsCommand(['pick', '--json'], opts())).toBe(0);
+    expect(JSON.parse(lines.join(''))).toMatchObject({ id: 'konto1', tokenEnv: null });
+  });
+});
+
 describe('pick --json reports how this machine reaches the account', () => {
   it('tokenEnv is null when the account is this machine\'s /login', async () => {
     fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: 'CLAUDE_TOKEN_KONTO1', org: '0a1b2c3d' }] }));

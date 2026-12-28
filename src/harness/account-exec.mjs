@@ -21,11 +21,12 @@
 //                                      so the next run (and Paperclip's own
 //                                      retry) picks another account;
 //                                      category 'access' → filed auth-error.
+import fs from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { chooseSession, bindSessionAccount, sameIdentity } from '../accounts/session.mjs';
+import { chooseSession, bindSessionAccount, dropSessionBinding, sameIdentity } from '../accounts/session.mjs';
 import { readContinuation, mentionsContinuation, shimContinuation } from '../accounts/continuation.mjs';
-import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
+import { accountsPath, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
 import { snapshotFromRateLimit } from './probe-account.mjs';
 
@@ -281,14 +282,17 @@ export async function execWithAccount(command, args, {
   parentCheckMs = PARENT_CHECK_MS,
   lineLimit = LINE_LIMIT,
 } = {}) {
+  // Without accounts.json there is only the /login: no session can end up on
+  // another account, so nothing is refused for being unreadable or unnamed.
+  const apart = () => fs.existsSync(accountsPath(dataDir));
   // Opaque shell programs cannot be checked for a continuation safely.
-  if (isOpaque(command, args)) {
+  if (apart() && isOpaque(command, args)) {
     log('kaprek: undurchsichtiger Shell-Aufruf verweigert; Agent direkt mit getrennten Argumenten starten');
     return 5;
   }
   // Inspect explicit flags even when a node launcher precedes them.
   const { refused: unclear, resumeId, newId } = readContinuation(args);
-  if (unclear) {
+  if (unclear && apart()) {
     log('kaprek: Fortsetzung ohne eindeutige Konto-Zuordnung verweigert');
     return 5;
   }
@@ -302,8 +306,9 @@ export async function execWithAccount(command, args, {
     log(pick?.exhausted ? `kaprek: alle Konten voll (frühestens frei ${pick.retryAt ?? 'unbekannt'}), Start verweigert` : 'kaprek: kein Konto nutzbar, Start verweigert');
   }
   if (!session?.env) return pick?.exhausted ? 4 : 5;
+  let ownNote = false; // written by this call, not found
   try {
-    if (newId && session.identity) bindSessionAccount(dataDir, newId, accountId, session.identity);
+    if (newId && session.identity) ownNote = bindSessionAccount(dataDir, newId, accountId, session.identity);
   } catch (err) {
     log(`kaprek: Session-Zuordnung gescheitert (${err.message}), Start verweigert`);
     return 5;
@@ -316,6 +321,9 @@ export async function execWithAccount(command, args, {
     let settled = false;
     let timer = null;
     let refused = false;
+    // accounts.json may come or go while the agent runs: either way there are
+    // accounts to keep apart.
+    const strict = () => Boolean(session.identity) || apart();
     // Requests whose answer carries a new session ID (session/new, session/fork).
     const newRequests = new Set();
     // Sessions this child already runs on our account: no further lookup.
@@ -369,7 +377,7 @@ export async function execWithAccount(command, args, {
         const named = readContinuation(flags);
         // An id inside the option name (`"resume=<id>"`) names a session past
         // `options.resume`, the one place checked below.
-        if (options?.continue || named.refused || named.resumeId || named.newId) throw new Error('Claude session to continue is not named');
+        if (strict() && (options?.continue || named.refused || named.resumeId || named.newId)) throw new Error('Claude session to continue is not named');
         if (options?.resume != null) requireOwn(options.resume);
       }
       if (method === 'session/new') {
@@ -403,6 +411,12 @@ export async function execWithAccount(command, args, {
     // A line beyond lineLimit (a pasted screenshot, say) is judged by its head
     // and then streamed; it is refused only when the head cannot settle it.
     const oversizedInput = () => {
+      if (!strict()) {
+        toChild(input);
+        inputMode = 'stream';
+        input = '';
+        return;
+      }
       const head = input.trimStart();
       let id = null;
       try {
@@ -486,19 +500,22 @@ export async function execWithAccount(command, args, {
       recorder?.flush();
       resolve(code);
     };
+    const notStarted = (err) => {
+      log(`kaprek: ${command} ließ sich nicht starten: ${err.message}`);
+      // Without a session behind it, the note would claim the ID for this
+      // account. An error after the start (a failed kill) leaves it.
+      if (ownNote && !child?.pid) dropSessionBinding(dataDir, newId);
+      done(1);
+    };
     try {
       // .cmd/.bat shims only start through cmd.exe on Windows.
       child = spawnFn(command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'inherit'], shell: /\.(cmd|bat)$/i.test(command), windowsHide: true });
     } catch (err) {
-      log(`kaprek: ${command} ließ sich nicht starten: ${err.message}`);
-      done(1);
+      notStarted(err);
       return;
     }
     for (const s of signals) process.on(s, forward);
-    child.on('error', (err) => {
-      log(`kaprek: ${command} ließ sich nicht starten: ${err.message}`);
-      done(1);
-    });
+    child.on('error', notStarted);
     // 'close', not 'exit': only then has the last stdout chunk been relayed.
     child.on('close', (code, signal) => done(refused ? 5 : code ?? (signal ? 1 : 0)));
 
@@ -519,6 +536,7 @@ export async function execWithAccount(command, args, {
         try { msg = JSON.parse(line); } catch { /* Non-ACP output. */ }
         for (const m of Array.isArray(msg) ? msg : [msg]) {
           if (!m || m.method || !newRequests.delete(m.id) || m.error) continue;
+          if (!session.identity && !m.result?.sessionId) continue; // nothing to note
           if (typeof m.result?.sessionId !== 'string' || !m.result.sessionId) throw new Error('ACP new session ID missing');
           if (session.identity) bindSessionAccount(dataDir, m.result.sessionId, accountId, session.identity);
           opened.add(m.result.sessionId);
@@ -530,7 +548,7 @@ export async function execWithAccount(command, args, {
       const f = rest.trimStart().startsWith('{') ? scanHead(rest) : null;
       const id = f?.fields.get('id');
       // Only the answer to a pending session/new or session/fork must be read whole.
-      if (newRequests.size && (!f || f.duplicate || (!f.fields.has('method') && (!f.fields.has('id') || newRequests.has(id))))) {
+      if (session.identity && newRequests.size && (!f || f.duplicate || (!f.fields.has('method') && (!f.fields.has('id') || newRequests.has(id))))) {
         refuse(new Error('ACP output line too large'));
         return;
       }

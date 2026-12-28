@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { resolveCli } from './claude-code.mjs';
-import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
+import { chooseSession, bindSessionAccount, dropSessionBinding } from '../accounts/session.mjs';
 import { readContinuation } from '../accounts/continuation.mjs';
 import { accountsPath, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 
@@ -30,11 +30,12 @@ export async function launchClaude(args, { dataDir, env = process.env, envFile =
   const sessionId = resumeId ?? newId ?? randomUUID();
   let session;
   let noted = false;
+  let ownNote = false; // written by this call, not found
   try {
     session = chooseSession({ dataDir, env, envFile, loginOrg, now, sessionId: resumeId });
     // No identity without accounts.json: one account, nothing to note.
     if (session.env && session.identity) {
-      bindSessionAccount(dataDir, sessionId, session.pick.account.id, session.identity);
+      ownNote = bindSessionAccount(dataDir, sessionId, session.pick.account.id, session.identity);
       noted = true;
     }
   } catch (err) {
@@ -60,17 +61,19 @@ export async function launchClaude(args, { dataDir, env = process.env, envFile =
   try {
     return await new Promise((resolve) => {
       let child;
+      const notStarted = (err) => {
+        log(`kaprek: claude ließ sich nicht starten: ${err.message}`);
+        // Without a session behind it, the note would claim the ID for this account.
+        if (ownNote && !child?.pid) dropSessionBinding(dataDir, sessionId);
+        resolve(1);
+      };
       try {
         child = spawnFn(command, args, { stdio: 'inherit', env: session.env, shell: useShell });
       } catch (err) {
-        log(`kaprek: claude ließ sich nicht starten: ${err.message}`);
-        resolve(1);
+        notStarted(err);
         return;
       }
-      child.on('error', (err) => {
-        log(`kaprek: claude ließ sich nicht starten: ${err.message}`);
-        resolve(1);
-      });
+      child.on('error', notStarted);
       child.on('exit', (code) => resolve(code ?? 1));
     });
   } finally {

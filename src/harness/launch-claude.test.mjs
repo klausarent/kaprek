@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchClaude } from './launch-claude.mjs';
 import { accountsPath } from '../accounts/config.mjs';
-import { bindSessionAccount } from '../accounts/session.mjs';
+import { bindSessionAccount, hasSessionBinding, sessionAccount } from '../accounts/session.mjs';
 import { writeQuota } from '../proxy/store.mjs';
 
 let dataDir, logs, spawned;
@@ -63,12 +63,34 @@ it('resumes a known session on its original account after quotas change', async 
   await launchClaude(['--session-id', id], opts);
   expect(spawned.opts.env.KAPREK_ACCOUNT).toBe('konto1');
   writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 90, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
-  await launchClaude(['--resume', id], opts);
+  spawned = null;
+  expect(await launchClaude(['--resume', id], opts)).toBe(0);
+  expect(spawned.args).toEqual(['--resume', id]);
   expect(spawned.opts.env.KAPREK_ACCOUNT).toBe('konto1');
   writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } } }, 'h', 'konto1');
   spawned = null;
   expect(await launchClaude(['--resume', id], opts)).toBe(4);
   expect(spawned).toBeNull();
+});
+
+it.each([
+  ['throws', () => { throw new Error('ENOENT'); }],
+  ['reports an error', () => {
+    const child = new EventEmitter();
+    setImmediate(() => child.emit('error', new Error('ENOENT')));
+    return child;
+  }],
+])('takes back its own note, and no other, when claude does not start: spawn %s', async (_, spawnFn) => {
+  const id = '66666666-6666-4666-8666-666666666666';
+  const opts = { dataDir, loginOrg: 'demo-org-a', env: { PATH: '' }, envFile: null, spawnFn, log };
+  expect(await launchClaude(['--session-id', id], opts)).toBe(1);
+  expect(hasSessionBinding(dataDir, id)).toBe(false);
+  expect(await launchClaude([], opts)).toBe(1);
+  expect(fs.readdirSync(path.join(dataDir, 'account-sessions'))).toEqual([]);
+  bindSessionAccount(dataDir, id, 'konto1', { kind: 'login', org: 'demo-org-a' });
+  expect(await launchClaude(['--session-id', id], opts)).toBe(1);
+  expect(await launchClaude(['--resume', id], opts)).toBe(1);
+  expect(sessionAccount(dataDir, id)).toBe('konto1');
 });
 
 it('assigns a session ID before starting a new session and can resume it', async () => {

@@ -15,7 +15,8 @@
 //                                the windows it reports (src/harness/account-exec.mjs);
 //                                Paperclip's agentCommand for claude-agent-acp.
 //                                stdout belongs to the command: notes go to stderr.
-import { loadAccounts, resolveCredential, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
+import fs from 'node:fs';
+import { accountsPath, loadAccounts, resolveCredential, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { pickAccount, accountLoad } from '../accounts/pick.mjs';
 import { refreshStale } from '../accounts/session.mjs';
 import { readQuotas } from '../proxy/store.mjs';
@@ -65,8 +66,17 @@ export async function runAccountsCommand(args, { dataDir, env = process.env, env
     log(ACCOUNTS_USAGE);
     return 1;
   }
-  const probed = probe ? refreshStale({ dataDir, env, envFile, now, loginOrg, ...(probeFn ? { probeFn } : {}) }) : [];
   const { accounts, thresholds, staleMinutes, configured } = loadAccounts(dataDir);
+  // There but unusable: no session starts on it (chooseSession refuses), so
+  // the /login loadAccounts falls back to is no answer here either.
+  if (!configured && fs.existsSync(accountsPath(dataDir))) {
+    const reason = `${accountsPath(dataDir)} ist unlesbar oder nennt kein gültiges Konto`;
+    if (sub === 'list') log(`${reason}. Bis das behoben ist, startet kaprek keine Claude-Session.`);
+    else if (json) log(JSON.stringify({ id: null, label: null, tokenEnv: null, exhausted: false, overThreshold: false, unmeasured: false, retryAt: null, reason, load: null, probed: [] }));
+    else log(`kein Konto: ${reason}`);
+    return sub === 'list' ? 0 : 5;
+  }
+  const probed = probe ? refreshStale({ dataDir, env, envFile, now, loginOrg, ...(probeFn ? { probeFn } : {}) }) : [];
   const quotas = readQuotas(dataDir);
   const usable = new Set();
   const viaToken = new Set();

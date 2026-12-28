@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { scanLine, scanHead, quotaRecorder, execWithAccount } from './account-exec.mjs';
 import { accountsPath } from '../accounts/config.mjs';
-import { bindSessionAccount, sessionAccount } from '../accounts/session.mjs';
+import { bindSessionAccount, hasSessionBinding, sessionAccount } from '../accounts/session.mjs';
 import { writeQuota, readQuotas } from '../proxy/store.mjs';
 
 // claude-agent-acp's wire shapes (acp-agent.js 0.73, session-failure-extension.js)
@@ -189,6 +189,21 @@ describe('kaprek accounts exec', () => {
     expect(spawned).toBeUndefined();
   });
 
+  it.each(['throws', 'reports an error'])('takes back its own note, and no other, when the command does not start: spawn %s', async (how) => {
+    const spawnFn = () => {
+      if (how === 'throws') throw new Error('ENOENT');
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} });
+      setImmediate(() => child.emit('error', new Error('ENOENT')));
+      return child;
+    };
+    const failing = (args) => execWithAccount('claude', args, { dataDir, env, envFile: null, loginOrg: null, spawnFn, stdin, stdout, log, parentPid: null });
+    expect(await failing(['--session-id', 'demo-new'])).toBe(1);
+    expect(hasSessionBinding(dataDir, 'demo-new')).toBe(false);
+    bindSessionAccount(dataDir, 'demo-new', 'konto2', { kind: 'token' });
+    expect(await failing(['--session-id', 'demo-new'])).toBe(1);
+    expect(sessionAccount(dataDir, 'demo-new')).toBe('konto2');
+  });
+
   it('relays a prompt without a newline immediately', async () => {
     let immediate;
     await run((child) => {
@@ -271,6 +286,37 @@ describe('kaprek accounts exec', () => {
     expect(answers()[1].error.message).toMatch(/too large to check/);
   });
 
+  it('checks a session/resume like a session/load: the session itself and the one _meta names', async () => {
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    const request = (id, params) => JSON.stringify({ jsonrpc: '2.0', id, method: 'session/resume', params }) + '\n';
+    await run(async (child) => {
+      stdin.write(request(1, { sessionId: 'demo-own' }));
+      stdin.write(request(2, { sessionId: 'demo-foreign' }));
+      // The child runs demo-own by now: only the method makes this one worth a look.
+      stdin.write(request(3, { sessionId: 'demo-own', _meta: { claudeCode: { options: { resume: 'demo-foreign' } } } }));
+      stdin.write(request(4, {}));
+      await tick();
+      finish(child);
+    });
+    expect(spawned.input).toBe(request(1, { sessionId: 'demo-own' }));
+    expect(answers().map((a) => a.id)).toEqual([2, 3, 4]);
+  });
+
+  it('ends the agent when the answer that names a new session is too long to read', async () => {
+    const answer = `{"jsonrpc":"2.0","id":1,"result":{"modes":"${'B'.repeat(4096)}","sessionId":"demo-new"}}\n`;
+    const code = await run(async (child) => {
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}\n');
+      await tick();
+      for (let i = 0; i < answer.length && !child.killedWith; i += 1000) child.stdout.write(answer.slice(i, i + 1000));
+      await tick();
+      if (!child.killedWith) finish(child);
+    }, { lineLimit: 1024 });
+    expect(code).toBe(5);
+    expect(spawned.child.killedWith).toBe('SIGTERM');
+    expect(hasSessionBinding(dataDir, 'demo-new')).toBe(false);
+  });
+
   it('a prompt to a session the child has not opened is checked, one it opened is not', async () => {
     bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
     await run(async (child) => {
@@ -338,6 +384,20 @@ describe('kaprek accounts exec', () => {
     expect(code).toBe(0);
     expect(spawned.input.endsWith(line)).toBe(true);
     expect(out.length).toBeGreaterThan(9 * 1024 * 1024);
+  });
+
+  it.each(['appears', 'disappears'])('refuses an unnamed continuation when accounts.json %s during the run', async (how) => {
+    const text = fs.readFileSync(accountsPath(dataDir), 'utf8');
+    if (how === 'appears') fs.unlinkSync(accountsPath(dataDir));
+    await run(async (child) => {
+      if (how === 'appears') fs.writeFileSync(accountsPath(dataDir), text);
+      else fs.unlinkSync(accountsPath(dataDir));
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"_meta":{"claudeCode":{"options":{"continue":true}}}}}\n');
+      await tick();
+      finish(child);
+    });
+    expect(spawned.input).toBe('');
+    expect(answers().map((a) => a.id)).toEqual([1]);
   });
 
   it('streams a line beyond the buffer limit after reading its head, and refuses one the head cannot settle', async () => {
@@ -457,6 +517,65 @@ describe('kaprek accounts exec', () => {
       expect(answers().filter((a) => a.error)).toEqual([]);
       expect(await start('claude', ['--session-id', 'demo-new'])).toBe(0);
       expect(fs.existsSync(notes())).toBe(false);
+    });
+
+    const opaque = [
+      ['powershell.exe', ['-Command', 'claude --resume demo-unnoted']],
+      ['node', ['-e', 'demo-code']],
+      ['npx.cmd', ['claude', '-p', 'claude --resume demo weiter']],
+      ['claude', ['--continue']],
+      ['claude', ['--resume']],
+      ['claude', ['--resume', 'demo-unnoted']],
+      ['claude', ['--from-pr', '12']],
+    ];
+    it.each(opaque)('starts %s %j: with one account there is nothing to confuse', async (command, args) => {
+      expect(await start(command, args)).toBe(0);
+      expect(spawned).toMatchObject({ command, args, opts: { env: { KAPREK_ACCOUNT: 'konto1' } } });
+      expect(fs.existsSync(notes())).toBe(false);
+    });
+
+    it.each(opaque)('a broken accounts.json is not a missing one: refuses %s %j', async (command, args) => {
+      fs.writeFileSync(accountsPath(dataDir), '{broken');
+      expect(await start(command, args)).toBe(5);
+      expect(spawned).toBeUndefined();
+    });
+
+    it('relays what it would have to refuse or end with accounts to keep apart', async () => {
+      const pad = 'B'.repeat(4096);
+      const unnamed = '{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"_meta":{"claudeCode":{"options":{"continue":true}}}}}\n';
+      const late = `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/demo","mcpServers":[{"x":"${pad}"}],"_meta":{}}}\n`;
+      const batch = `[{"jsonrpc":"2.0","id":3,"method":"session/list","padding":"${pad}"}]\n`;
+      const odd = '{"jsonrpc":"2.0","id":1,"result":{}}\n';
+      const next = '{"jsonrpc":"2.0","id":4,"method":"session/new","params":{}}\n';
+      const long = `{"jsonrpc":"2.0","id":4,"result":{"modes":"${pad}","sessionId":"demo-new"}}\n`;
+      const code = await run(async (child) => {
+        for (const l of [unnamed, late, batch]) for (let i = 0; i < l.length; i += 1000) stdin.write(l.slice(i, i + 1000));
+        await tick();
+        child.stdout.write(odd);
+        stdin.write(next);
+        await tick();
+        for (let i = 0; i < long.length; i += 1000) child.stdout.write(long.slice(i, i + 1000));
+        await tick();
+        expect(child.killedWith).toBeUndefined();
+        finish(child);
+      }, { lineLimit: 1024 });
+      expect(code).toBe(0);
+      expect(spawned.input).toBe(unnamed + late + batch + next);
+      expect(out).toBe(odd + long);
+      expect(fs.existsSync(notes())).toBe(false);
+    });
+
+    it('still refuses a session noted for another account', async () => {
+      bindSessionAccount(dataDir, 'demo-other', 'konto2', { kind: 'token' });
+      expect(await start('claude', ['--resume', 'demo-other'])).toBe(5);
+      await run(async (child) => {
+        stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"demo-other"}}\n');
+        stdin.write('{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"_meta":{"claudeCode":{"options":{"resume":"demo-other"}}}}}\n');
+        await tick();
+        finish(child);
+      });
+      expect(spawned.input).toBe('');
+      expect(answers().map((a) => a.id)).toEqual([1, 2]);
     });
 
     it('does not take over a token session once accounts.json appears during the run', async () => {

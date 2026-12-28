@@ -121,7 +121,10 @@ export function resolveToken(account, { env = process.env, envFile = defaultEnvF
     // Only a matching pair of quotes is quoting; a lone one belongs to the value.
     return s.length >= 2 && /^(["']).*\1$/.test(s) ? s.slice(1, -1) : s;
   };
-  let token = clean(env[account.tokenEnv]);
+  // Inside a session kaprek started, this variable holds the token of that
+  // session's account (KAPREK_ACCOUNT), whichever account names the variable.
+  const inherited = account.tokenEnv === 'CLAUDE_CODE_OAUTH_TOKEN' && env.KAPREK_ACCOUNT && env.KAPREK_ACCOUNT !== account.id;
+  let token = inherited ? '' : clean(env[account.tokenEnv]);
   if (!token && envFile) {
     try {
       token = clean(parseEnvFile(fs.readFileSync(envFile, 'utf8'))[account.tokenEnv]);

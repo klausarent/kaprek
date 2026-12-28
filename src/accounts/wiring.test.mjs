@@ -1,6 +1,6 @@
-// The four places that hand the data directory on to the account choice: the
-// automatic council, the council route, the resume route and `kaprek council`.
-// Each test drives the real path. Only the binary at its end is replaced: a
+// The places that hand the data directory on to the account choice: the
+// automatic council, the council route, the resume route, `kaprek council` and
+// `kaprek resume`. Each test drives the real path. Only the binary at its end is replaced: a
 // node script answers for the Claude CLI, and node itself, which rejects the
 // arguments and exits, stands in for Windows Terminal. Without the data
 // directory the CLI starts without an account and the tab without `kaprek
@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeCouncil } from '../council/config.mjs';
 import { PATHS, psQuote } from '../resume/launch.mjs';
+import { withoutVars } from '../harness/turn-env.mjs';
 import { startServer } from '../server/server.mjs';
 import { TOKEN_HEADER } from '../server/token.mjs';
 import { bindSessionAccount, sessionAccount } from './session.mjs';
@@ -141,9 +142,39 @@ test('the resume route opens a session with a noted account through `kaprek clau
   const request = await boot();
   const res = await request('/api/resume', { engine: 'claude', id: SESSION });
   expect(await res.json()).toEqual({ ok: true, method: 'wt-tab' });
+  expectAccountTab();
+});
+
+// Windows Terminal and claude.exe are looked up on the PATH: node under both
+// names. Elsewhere there is no wt.exe to look up and no tab to open.
+test.skipIf(process.platform !== 'win32')('`kaprek resume <key>` opens a session with a noted account through `kaprek claude`', async () => {
+  const bin = path.join(base, 'bin');
+  for (const name of ['wt.exe', 'claude.exe']) {
+    try {
+      fs.linkSync(process.execPath, path.join(bin, name));
+    } catch {
+      fs.copyFileSync(process.execPath, path.join(bin, name)); // another volume
+    }
+  }
+  const home = dir('home');
+  const line = { type: 'user', cwd: dir('work'), sessionId: SESSION, timestamp: '2026-08-28T06:00:00.000Z', message: { role: 'user', content: 'demo' } };
+  fs.writeFileSync(path.join(dir('home/.claude/projects/-C--demo-proj'), `${SESSION}.jsonl`), `${JSON.stringify(line)}\n`);
+  bindSessionAccount(dataDir, SESSION, 'demo-a', { kind: 'token' });
+  const env = withoutVars(process.env, ['PATH', 'CLAUDE_CONFIG_DIR']);
+  Object.assign(env, { PATH: [bin, path.join(process.env.SystemRoot, 'System32')].join(path.delimiter), USERPROFILE: home, KAPREK_DATA_DIR: dataDir });
+  const child = spawn(process.execPath, [CLI_PATH, 'resume', `claude:${SESSION}`, '--unfiltered'], { cwd: dir('work'), env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output += chunk; });
+  const code = await new Promise((resolve, reject) => child.on('error', reject).on('close', resolve));
+  expect({ code, output }).toEqual({ code: 0, output: expect.stringContaining('(wt-tab)') });
+  expectAccountTab();
+});
+
+/** The one script a tab was opened with starts the session through `kaprek claude` on this data directory. */
+function expectAccountTab() {
   const launchDir = path.join(dataDir, 'resume-cache', 'launch');
   const [script, ...more] = fs.readdirSync(launchDir).map((name) => fs.readFileSync(path.join(launchDir, name), 'utf8'));
   expect(more).toEqual([]);
   expect(script).toContain(`${psQuote(CLI_PATH)} 'claude' '--dangerously-skip-permissions' '--resume' '${SESSION}'`);
   expect(script).toContain(`$env:KAPREK_DATA_DIR = ${psQuote(dataDir)}`);
-});
+}

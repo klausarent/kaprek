@@ -96,6 +96,17 @@ describe('resolveToken', () => {
     expect(resolveToken({ tokenEnv: 'T' }, { env: { T: 'abc"' }, envFile: null }).token).toBe('abc"');
   });
 
+  it('does not take the token kaprek gave the session it runs in for the one of another account', () => {
+    const envFile = path.join(dir, '.env');
+    fs.writeFileSync(envFile, 'CLAUDE_CODE_OAUTH_TOKEN=own-token\n');
+    const account = { id: 'demo-a', tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN' };
+    const inside = (id) => ({ CLAUDE_CODE_OAUTH_TOKEN: 'inherited', KAPREK_ACCOUNT: id });
+    expect(resolveToken(account, { env: inside('demo-b'), envFile })).toEqual({ usable: true, token: 'own-token' });
+    expect(resolveToken(account, { env: inside('demo-b'), envFile: null })).toEqual({ usable: false, token: null });
+    expect(resolveToken(account, { env: inside('demo-a'), envFile })).toEqual({ usable: true, token: 'inherited' });
+    expect(resolveToken({ id: 'demo-a', tokenEnv: 'T' }, { env: { ...inside('demo-b'), T: 'named' }, envFile: null }).token).toBe('named');
+  });
+
   it('a named but missing token makes the account unusable', () => {
     expect(resolveToken({ tokenEnv: 'CLAUDE_TOKEN_KONTO3' }, { env: {}, envFile: path.join(dir, 'missing.env') })).toEqual({ usable: false, token: null });
   });

@@ -40,7 +40,7 @@ function runHook(stdinPayload, envOverrides = {}) {
     // The call is still exercised (see the 'startup'/'resume' tests below),
     // just short-circuited before it can spawn anything; ensure.test.mjs
     // covers the spawn-or-not decision itself with a fake spawn.
-    const env = { ...process.env, [DATA_DIR_ENV]: dataDir, KAPREK_NO_AUTOSTART: '1', KAPREK_ACCOUNT: undefined, KAPREK_ACCOUNT_IDENTITY: undefined, ...envOverrides };
+    const env = { ...process.env, [DATA_DIR_ENV]: dataDir, KAPREK_NO_AUTOSTART: '1', KAPREK_ACCOUNT: undefined, KAPREK_ACCOUNT_IDENTITY: undefined, KAPREK_MEMORY_DIR: memoryDir, ...envOverrides };
     const child = spawn(process.execPath, [HOOK_PATH], { stdio: ['pipe', 'pipe', 'pipe'], env });
     let stdout = '';
     let stderr = '';

@@ -125,6 +125,24 @@ describe('chooseSession', () => {
     });
   });
 
+  it('a token account that no longer names its organization cannot go on with a session noted with one', () => {
+    const at = { dataDir, env: { CLAUDE_TOKEN_DEMO: 'demo-secret' }, envFile: null, loginOrg: null };
+    const accounts = (org) => fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo', tokenEnv: 'CLAUDE_TOKEN_DEMO', ...(org ? { org } : {}) }] }));
+    bindSessionAccount(dataDir, 's-with', 'demo', { kind: 'token', org: 'aaaa1111' });
+    bindSessionAccount(dataDir, 's-without', 'demo', { kind: 'token' });
+    accounts(null);
+    expect(() => chooseSession({ ...at, sessionId: 's-with' })).toThrow(/account demo.*names no organization/);
+    expect(chooseSession({ ...at, sessionId: 's-without' }).env).toMatchObject({ KAPREK_ACCOUNT: 'demo' });
+    // Naming it later is a gain: a session noted without one goes on.
+    accounts('aaaa1111');
+    for (const sessionId of ['s-with', 's-without']) expect(chooseSession({ ...at, sessionId }).env).toMatchObject({ KAPREK_ACCOUNT: 'demo' });
+  });
+
+  it('an accounts.json without a usable entry is not a missing one', () => {
+    fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [] }));
+    expect(() => chooseSession({ dataDir, env: {}, envFile: null, loginOrg: 'aaaa1111-0000' })).toThrow(/configuration unavailable/);
+  });
+
   it('says why a session cannot go on', () => {
     fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo-login', org: 'aaaa1111' }, { id: 'demo-any' }] }));
     const at = (loginOrg) => ({ dataDir, env: {}, envFile: null, loginOrg });
@@ -216,6 +234,20 @@ describe('bindFollowUpSession', () => {
     expect(bindFollowUpSession(dataDir, 'demo-next', { env })).toBe(true);
     expect(sessionAccount(dataDir, 'demo-next')).toBe('demo');
     for (const org of [started, later]) expect(chooseSession({ ...at(org), sessionId: 'demo-next' }).env).toMatchObject({ KAPREK_ACCOUNT: 'demo' });
+  });
+
+  it('notes it in the data directory the session was started with, not in the one the hook was given', () => {
+    const { env } = chooseSession(at(ORG));
+    const hookDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-followup-hook-'));
+    expect(bindFollowUpSession(hookDir, 'demo-next', { env })).toBe(true);
+    expect(sessionAccount(dataDir, 'demo-next')).toBe('demo');
+    expect(hasSessionBinding(hookDir, 'demo-next')).toBe(false);
+    fs.writeFileSync(accountsPath(hookDir), JSON.stringify({ accounts: [{ id: 'demo' }] }));
+    expect(bindFollowUpSession(hookDir, 'demo-later', { env })).toBe(true);
+    expect(hasSessionBinding(hookDir, 'demo-later')).toBe(false);
+    // The note itself says who, never where.
+    const notes = path.join(dataDir, 'account-sessions');
+    for (const f of fs.readdirSync(notes)) expect(JSON.parse(fs.readFileSync(path.join(notes, f), 'utf8')).identity).toEqual({ kind: 'login', org: ORG });
   });
 
   it('leaves an earlier note as it is', () => {
@@ -311,13 +343,13 @@ describe('council fixes: foreign credentials', () => {
       JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: 'CLAUDE_TOKEN_KONTO1' }, { id: 'konto2', org: 'not hex!', tokenEnv: 'CLAUDE_TOKEN_KONTO2' }] }),
     );
     const env = { CLAUDE_TOKEN_KONTO1: 'tok' + '1', CLAUDE_TOKEN_KONTO2: 'tok' + '2', PATH: 'p' };
-    const s = chooseSession({ dataDir, env, envFile: null });
+    const s = chooseSession({ dataDir, env, envFile: null, loginOrg: null });
     expect(s.pick.account.id).toBe('konto1');
     expect(s.env.CLAUDE_TOKEN_KONTO2).toBeUndefined();
     expect(s.env.CLAUDE_TOKEN_KONTO1).toBeUndefined();
     expect(s.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok1');
     const probedEnvs = [];
-    refreshStale({ dataDir, env, envFile: null, probeFn: ({ env: e }) => (probedEnvs.push(e), null), lock: () => () => {} });
+    refreshStale({ dataDir, env, envFile: null, loginOrg: null, probeFn: ({ env: e }) => (probedEnvs.push(e), null), lock: () => () => {} });
     expect(probedEnvs).toHaveLength(1);
     expect(probedEnvs[0].CLAUDE_TOKEN_KONTO2).toBeUndefined();
   });
