@@ -227,20 +227,41 @@ export function bindFollowUpSession(dataDir, sessionId, { env = process.env } = 
   return true;
 }
 
+// Why loadAccounts leaves an entry out. `kaprek accounts` says the same in
+// German (src/cli/accounts.mjs). Never the wrong value itself: it may be a
+// token pasted into the wrong place.
+const LEFT_OUT = {
+  id: 'its id is missing or not valid (up to 32 characters of a-z, 0-9, _ and -, the first a letter or a digit)',
+  reserved: 'its id is a Windows device name',
+  duplicate: 'an entry above already has its id',
+  tokenEnv: 'its tokenEnv is not the name of an environment variable (A-Z, 0-9 and _); the token itself does not belong in that file',
+  org: 'its org is not the start of an organization id (at least 4 characters of 0-9, a-f and -)',
+};
+const leftOut = (dropped) => dropped.map((d) => `entry ${d.position} is left out because ${LEFT_OUT[d.reason]}`).join('; ');
+
+/** Why the account of a noted session is not among the accounts of accounts.json. */
+function whyMissing(accountId, dropped) {
+  const own = dropped.filter((d) => d.id === accountId);
+  if (own.length) return `accounts.json names it, but ${leftOut(own)}`;
+  // With a mistyped id, its entry stands there under another name.
+  const other = dropped.filter((d) => d.reason === 'id' || d.reason === 'duplicate');
+  return other.length ? `accounts.json does not name it, but ${leftOut(other)}` : 'it is no longer in accounts.json';
+}
+
 /**
  * Load accounts, check credentials, read the windows (fresh ones with `probe`), pick, and build the env.
  * `identity` is null without accounts.json: there is one account, the /login,
  * and callers note nothing about the session.
  */
 export function chooseSession({ dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), loginOrg = loginOrgFrom(), probe = false, probeFn, sessionId } = {}) {
-  const { accounts, thresholds, staleMinutes, configured, stripEnv = [] } = loadAccounts(dataDir);
+  const { accounts, thresholds, staleMinutes, configured, stripEnv = [], dropped } = loadAccounts(dataDir);
   const single = !configured && !fs.existsSync(accountsPath(dataDir));
   const binding = sessionId && (!single || hasSessionBinding(dataDir, sessionId)) ? sessionBinding(dataDir, sessionId) : null;
   const accountId = binding?.accountId;
   // Without accounts.json, konto1 is the /login. A note naming it was written
   // by a kaprek that noted every session. Any other note needs its account back.
   const onLogin = !binding || (accountId === accounts[0].id && binding.identity?.kind === 'login');
-  if (!configured && !(single && onLogin)) throw new Error('Claude account configuration unavailable');
+  if (!configured && !(single && onLogin)) throw new Error(`Claude account configuration unavailable${dropped.length ? `: ${leftOut(dropped)}` : ''}`);
   const candidates = accountId ? accounts.filter((a) => a.id === accountId) : accounts;
   const { tokens, usable, unusable, reasons } = credentials(accounts, { env, envFile, loginOrg, dataDir });
   const identityFor = (account) => tokens.get(account.id)
@@ -249,7 +270,7 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   if (binding && !single) {
     const account = candidates[0];
     const current = account && usable.has(account.id) ? identityFor(account) : null;
-    const why = !account ? 'it is no longer in accounts.json'
+    const why = !account ? whyMissing(accountId, dropped)
       : reasons.get(account.id) === 'no-token' ? `its token (${account.tokenEnv}) is missing${account.org ? ' and this machine is not logged in to its organization' : ''}`
       : reasons.has(account.id) ? 'this machine is not logged in to its organization'
       : current.kind === 'login' && !current.org ? 'the organization of the /login on this machine is unknown'

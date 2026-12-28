@@ -124,6 +124,16 @@ it('goes on with a session of an org account on its token after a /login elsewhe
   expect(logs.join('\n')).toMatch(/konto1.*CLAUDE_TOKEN_KONTO1/);
 });
 
+it('names the wrong entry in accounts.json that keeps a session from going on', async () => {
+  const id = '55555555-5555-4555-8555-555555555555';
+  bindSessionAccount(dataDir, id, 'konto2', { kind: 'token' });
+  fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1' }, { id: 'konto2', tokenEnv: 'CLAUDE_TOKEN_KONTO2', org: 'demo-wrong-value' }] }));
+  expect(await launchClaude(['--resume', id], { dataDir, loginOrg: 'demo-org-a', env: { PATH: '', CLAUDE_TOKEN_KONTO2: 'tok2' }, envFile: null, spawnFn: fakeSpawn(), log })).toBe(5);
+  expect(spawned).toBeNull();
+  expect(logs.join('\n')).toMatch(/konto2.*entry 2 is left out because its org/);
+  expect(logs.join('\n')).not.toMatch(/no longer|demo-wrong-value/);
+});
+
 it('refuses to resume when the original token is missing, even with a usable login', async () => {
   const id = '33333333-3333-4333-8333-333333333333';
   writeQuota(dataDir, { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 90, resetsAt: '2999-01-01T00:00:00Z' } } }, 'demo-host', 'konto1');

@@ -155,6 +155,50 @@ describe('chooseSession', () => {
     expect(() => chooseSession({ ...at('aaaa1111-0000'), sessionId: 's-gone' })).toThrow(/no longer in accounts\.json/);
   });
 
+  describe('an account kaprek leaves out of accounts.json', () => {
+    const SECRET = 'sk-ant-oat01-demo-secret';
+    const at = { env: { CLAUDE_TOKEN_DEMO: 'tok' }, envFile: null, loginOrg: 'aaaa1111-0000' };
+    const reasonFor = (...entries) => {
+      fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: entries }));
+      bindSessionAccount(dataDir, 's-demo', 'demo', { kind: 'token' });
+      try {
+        chooseSession({ ...at, dataDir, sessionId: 's-demo' });
+      } catch (err) {
+        return err.message;
+      }
+      return null;
+    };
+    const wrong = [
+      ['org', { id: 'demo', tokenEnv: 'CLAUDE_TOKEN_DEMO', org: SECRET }, /names it, but entry 2 is left out because its org/],
+      ['tokenEnv', { id: 'demo', tokenEnv: SECRET }, /names it, but entry 2 is left out because its tokenEnv/],
+      ['id', { id: `Demo ${SECRET}`, tokenEnv: 'CLAUDE_TOKEN_DEMO' }, /does not name it, but entry 2 is left out because its id is missing or not valid/],
+      ['duplicate', { id: 'demo-first', tokenEnv: 'CLAUDE_TOKEN_DEMO', label: SECRET }, /does not name it, but entry 2 is left out because an entry above already has its id/],
+    ];
+    it.each(wrong)('is not reported as gone, but with the reason: %s', (_, entry, reason) => {
+      const message = reasonFor({ id: 'demo-first' }, entry);
+      expect(message).toMatch(/^the session belongs to account demo, /);
+      expect(message).toMatch(reason);
+      expect(message).not.toMatch(/no longer/);
+      expect(message).not.toContain(SECRET);
+    });
+
+    it.each(wrong.slice(0, 3))('says so too when no valid account is left: %s', (_, entry) => {
+      const message = reasonFor(null, entry);
+      expect(message).toMatch(/^Claude account configuration unavailable: entry 1 is left out because .*; entry 2 is left out because its /);
+      expect(message).not.toContain(SECRET);
+    });
+
+    it('names a Windows device name, which older notes may carry', () => {
+      fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo-first' }, { id: 'aux' }] }));
+      bindSessionAccount(dataDir, 's-aux', 'aux', { kind: 'token' });
+      expect(() => chooseSession({ ...at, dataDir, sessionId: 's-aux' })).toThrow(/names it, but entry 2 is left out because its id is a Windows device name/);
+    });
+
+    it('an entry left out for another account is no reason for this one', () => {
+      expect(reasonFor({ id: 'demo-first' }, { id: 'demo-other', org: 'x' })).toMatch(/no longer in accounts\.json$/);
+    });
+  });
+
   it('picks the emptiest usable account and builds its env; accounts without token are skipped', () => {
     const now = Date.parse('2026-10-02T12:00:00Z');
     writeQuota(dataDir, { seenAt: '2026-10-02T11:59:00Z', windows: { '5h': { usedPercent: 95, resetsAt: '2026-10-02T14:00:00Z' } } }, 'h', 'konto1');

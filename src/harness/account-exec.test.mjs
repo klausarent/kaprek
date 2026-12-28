@@ -251,6 +251,23 @@ describe('kaprek accounts exec', () => {
     expect(answers()).toEqual([{ jsonrpc: '2.0', id: 4, error: { code: -32603, message: expect.stringContaining('kaprek:') } }]);
   });
 
+  it('names the wrong entry in accounts.json that keeps a session from going on', async () => {
+    bindSessionAccount(dataDir, 'demo-own', 'konto2', { kind: 'token' });
+    const own = JSON.parse(fs.readFileSync(accountsPath(dataDir), 'utf8'));
+    own.accounts = own.accounts.map((a) => (a.id === 'konto2' ? { ...a, org: 'demo-wrong-value' } : a));
+    expect(await run(async (child) => {
+      fs.writeFileSync(accountsPath(dataDir), JSON.stringify(own));
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"demo-own"}}\n');
+      await tick();
+      finish(child);
+    })).toBe(0);
+    expect(spawned.input).toBe('');
+    expect(answers()[0].error.message).toMatch(/konto2.*entry 2 is left out because its org/);
+    expect(await start('claude', ['--resume', 'demo-own'])).toBe(5);
+    expect(logs.join('\n')).toMatch(/Kontowahl gescheitert.*konto2.*entry 2 is left out because its org/);
+    expect(out + logs.join('\n')).not.toMatch(/no longer|demo-wrong-value/);
+  });
+
   // The ACP SDK (dist/core/stream.js) reads a line as decode(bytes).trim().
   it.each([['a no-break space', '\u00a0'], ['a byte order mark', '\ufeff'], ['both and an ideographic space', '\ufeff\u00a0\u3000']])('checks a request behind %s like any other', async (_, blank) => {
     bindSessionAccount(dataDir, 'demo-foreign', 'konto1');

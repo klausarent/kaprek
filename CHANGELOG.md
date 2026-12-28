@@ -38,7 +38,7 @@ dropped both in 0.11.0. Viewing transcripts needs no sign-in.
 - While `accounts.json` cannot be read or names no valid account, no chat turn,
   `kaprek claude` or `kaprek accounts exec` starts. `kaprek accounts` says so.
 - `kaprek accounts` names every entry it leaves out with the reason, a misspelled
-  `org` for example.
+  `org` for example. Going on with a session of such an account says the same.
 - Give token accounts their `org` in `accounts.json`. Without it kaprek cannot
   tell when the variable holds another subscription's token. Once sessions are
   noted with an `org`, leave it in: without it they are refused.
