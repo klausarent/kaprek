@@ -35,6 +35,30 @@ export const FALLBACK_COMMAND = 'npx kaprek@latest';
 export const INSTALL_KINDS = ['global', 'npx', 'local', 'repo'];
 
 /**
+ * The only arguments `kaprek update` understands, and what each one does.
+ *
+ * `update` without a flag is a real update. `--check` looks and changes
+ * nothing. `--help` / `-h` print this file's help and stop. Anything else -
+ * a typo like `--chek`, a stray word, two flags at once - is a mistake, not
+ * an argument the updater can interpret: it must never reach the registry or
+ * an install.
+ */
+export const UPDATE_USAGE = `Update kaprek (the command that talks to the npm registry).
+
+Usage:
+  kaprek update              Check npm for a newer kaprek and install it if there is one
+  kaprek update --check      Only look; change nothing
+  kaprek update --help       Show this help
+  kaprek update -h           Show this help
+
+Accepted arguments:
+  --check   Only look; change nothing
+  --help    Show this help and exit 0
+  -h        Show this help and exit 0
+
+Any other argument or combination is an error: kaprek exits 1 before it contacts the registry or installs anything.`;
+
+/**
  * Works out how kaprek is running from the path it is running from.
  *
  * @param {string} packageRoot - the directory containing package.json
@@ -71,6 +95,51 @@ export function compareVersions(a, b) {
     if ((left[i] ?? 0) !== (right[i] ?? 0)) return (left[i] ?? 0) - (right[i] ?? 0);
   }
   return 0;
+}
+
+/**
+ * Classifies the argv of `kaprek update` before anything with a side effect
+ * runs. Pure: no I/O, no network, no exit.
+ *
+ * @param {string[]} argv
+ * @returns {{ mode: 'update', args: string[] } | { mode: 'check', args: string[] } | { mode: 'help', args: string[] } | { mode: 'error', message: string }}
+ */
+export function parseUpdateArgs(argv) {
+  const known = { '--check': 0, '--help': 0, '-h': 0 };
+  const others = [];
+
+  for (const arg of argv) {
+    if (Object.prototype.hasOwnProperty.call(known, arg)) {
+      known[arg] += 1;
+    } else {
+      others.push(arg);
+    }
+  }
+
+  // Both --help and -h together is an error (ambiguous)
+  if (known['--help'] > 0 && known['-h'] > 0) {
+    return { mode: 'error', message: 'Cannot combine --help with -h' };
+  }
+
+  if (others.length > 0) {
+    return { mode: 'error', message: `Unknown update argument${others.length > 1 ? 's' : ''}: ${others.join(', ')}` };
+  }
+
+  if (known['--check'] > 0 && (known['--help'] > 0 || known['-h'] > 0)) {
+    return { mode: 'error', message: 'Cannot combine --check with --help' };
+  }
+
+  if (known['--help'] > 1 || known['-h'] > 1) {
+    return { mode: 'error', message: 'Duplicate --help argument' };
+  }
+
+  if (known['--check'] > 1) {
+    return { mode: 'error', message: 'Duplicate --check argument' };
+  }
+
+  if (known['--help'] > 0 || known['-h'] > 0) return { mode: 'help', args: [] };
+  if (known['--check'] > 0) return { mode: 'check', args: [] };
+  return { mode: 'update', args: [] };
 }
 
 /**
@@ -245,21 +314,23 @@ export async function askRunningInstance({ dataDir, ask = askInstance } = {}) {
 }
 
 /**
- * The honest-success sentence, or null when there is nothing to add.
- *
- * Four shapes, decided only from the greeting the lock provided:
- *   - no instance running  -> null (nothing to be stale)
- *   - running == installed -> null (plain success stands)
- *   - running != installed -> the restart note with both versions
- *   - no version field     -> "unbekannt", for a holder older than this logic
+ * Honest sentence about the instance that is currently running THIS data dir,
+ * or null when there is nothing to add. Decided only from the greeting the
+ * lock provided:
+ *   - no instance running            -> null (nothing to be stale)
+ *   - running version == installed   -> null (plain success stands)
+ *   - running version != installed   -> restart note with both versions
+ *   - no version field in greeting   -> restart note with "version unknown"
+ *   (The running instance tells us its own version; if it has no version
+ *   field it was started by an older holder that did not answer that
+ *   question, so we report the installed version and "version unknown".)
  */
 export function runningInstanceNotice({ installed, running }) {
   if (!running || !running.running) return null;
   const version = running.version;
-  const restart = 'der laufende Server startet beim nächsten kaprek stop neu.';
   if (typeof version !== 'string') {
-    return `Läuft Version: unbekannt (älter als diese Update-Meldung) — ${restart}`;
+    return `Installed ${installed}, running version unknown. Run kaprek stop first, then run kaprek to start it again.`;
   }
   if (version === installed) return null;
-  return `Installiert ${installed}, läuft noch ${version} — ${restart}`;
+  return `Installed ${installed}, running ${version}. Run kaprek stop first, then run kaprek to start it again.`;
 }

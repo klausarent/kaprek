@@ -16,7 +16,7 @@ import { digestSession, registerSecret } from '../parser/parse.mjs';
 import { buildSearchIndex, searchSessions, FUTURE_SCHEMA_REASON, SCHEMA_VERSION } from '../search/index.mjs';
 import { getSqlite } from '../lib/sqlite.mjs';
 import { getAppDir } from '../lib/appdir.mjs';
-import { sweepArtifacts, readArtifactManifest } from '../artifacts/preserve.mjs';
+import { sweepArtifacts, readArtifactManifest, readRetentionEnabled, preserveTranscriptBestEffort } from '../artifacts/preserve.mjs';
 import {
   openBoard,
   STATUSES as BOARD_STATUSES,
@@ -468,6 +468,28 @@ async function handleSearch(res, dataDir, query, importSqlite) {
  * a sweep failure must never fail the reindex response itself.
  */
 async function handleReindex(res, rootDir, dataDir, importSqlite, tmpRoot) {
+  // Paket A: preserve transcripts before indexing (best-effort, never blocks reindex)
+  let preserved = { copied: 0, skipped: 0, failed: 0 };
+  try {
+    if (readRetentionEnabled(dataDir)) {
+      const sessions = scanProjects(rootDir).flatMap((project) =>
+        project.sessions.map((session) => ({ jsonlPath: session.file, projectSlug: project.projectSlug })),
+      );
+      let copied = 0;
+      let skipped = 0;
+      let failed = 0;
+      for (const session of sessions) {
+        const r = await preserveTranscriptBestEffort(session.jsonlPath, dataDir, { slug: session.projectSlug });
+        if (r === null) { failed += 1; continue; }
+        if (r.changed) copied += 1;
+        else skipped += 1;
+      }
+      preserved = { copied, skipped, failed };
+    }
+  } catch {
+    // best-effort — a preservation failure must not break the reindex response
+  }
+
   const result = await buildSearchIndex({ rootDir, dataDir, importSqlite });
 
   let artifacts = { copied: 0, skipped: 0 };
@@ -486,6 +508,7 @@ async function handleReindex(res, rootDir, dataDir, importSqlite, tmpRoot) {
       reason: result.reason,
       future: result.reason === FUTURE_SCHEMA_REASON,
       artifacts,
+      preserved,
     });
     return;
   }
@@ -495,6 +518,7 @@ async function handleReindex(res, rootDir, dataDir, importSqlite, tmpRoot) {
     skipped: result.skipped,
     removed: result.removed,
     artifacts,
+    preserved,
   });
 }
 
