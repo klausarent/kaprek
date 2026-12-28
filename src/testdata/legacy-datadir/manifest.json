@@ -1,5 +1,5 @@
 {
-  "description": "Legacy data-dir fixtures: the file formats kaprek wrote BEFORE the planned schema extensions. Every persistence package that changes a file format extends or adds its file here (DESIGN-SPEC.md, P0).",
+  "description": "Legacy data-dir fixtures: the file formats kaprek wrote BEFORE the planned schema extensions. Every persistence package that changes a file format extends or adds its file here.",
   "createdAt": "2026-09-01",
   "kaprekVersion": "0.9.0",
   "files": {

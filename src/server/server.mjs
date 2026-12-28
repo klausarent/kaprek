@@ -3632,7 +3632,7 @@ async function handleChatTurn(
             // missions' budget questions into one entry.
             input: { budget: true, missionId: mission?.id ?? null, dayKey: dayKeyOf(requestedAt) },
             description: `${lead} — ${stand}. Heute weiterfahren?`,
-            reason: 'daily budget reached before turn start (ALM 2.5, I2: interactive asks, background skips)',
+            reason: 'daily budget reached before turn start (interactive asks, background skips)',
             agentId: null,
             requestedAt,
             deadlineAt: requestedAt + APPROVAL_INBOX_TTL_MS,
