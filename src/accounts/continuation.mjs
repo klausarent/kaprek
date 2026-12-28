@@ -32,10 +32,24 @@ export function readContinuation(args) {
   return refused ? { refused } : { refused, resumeId: resumes[0], newId: ids[0] };
 }
 
-const FLAG = `(?:${['--resume', '-r', '--session-id', ...UNNAMED].join('|')})`;
+const FLAGS = ['--resume', '-r', '--session-id', ...UNNAMED];
+const FLAG = `(?:${FLAGS.join('|')})`;
 const FLAG_IN_TEXT_RE = new RegExp(`^${FLAG}\\s|\\s${FLAG}(?:[\\s=]|$)`);
 
 /** Whether one argument holds a continuation flag among other words. */
 export function mentionsContinuation(arg) {
   return FLAG_IN_TEXT_RE.test(arg);
+}
+
+/**
+ * The same for an argument of a .cmd shim. cmd.exe gets one line, so the
+ * quotes go and every word arrives as an argument of its own.
+ */
+export function shimContinuation(arg) {
+  const words = arg.replaceAll('"', '').trim().split(/\s+/);
+  // One plain word stays as it is, and readContinuation reads it.
+  if (words.length === 1 && words[0] === arg) return false;
+  return words.some((w, i) => HIDDEN_RESUME_RE.test(w) || FLAGS.includes(w.split('=')[0]) ||
+    // Further back in a prompt these are ordinary words.
+    (SUBCOMMANDS.includes(w) && (i === 0 || words[0].startsWith('-'))));
 }

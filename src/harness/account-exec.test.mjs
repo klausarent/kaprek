@@ -180,6 +180,10 @@ describe('kaprek accounts exec', () => {
     ['node', ['--import', './hook.mjs', 'cli.js']],
     ['npx.cmd', ['claude', '-p', 'claude --resume demo weiter']],
     ['some-wrapper', ['claude --resume demo weiter']],
+    ['claude.cmd', ['attach 7c5dcf5d']],
+    ['claude.cmd', ['-p', 'demo -pc']],
+    ['claude.cmd', ['-p', 'demo -rdemo-session']],
+    ['claude.cmd', ['--con"tin"ue']],
   ])('still refuses %s %j, which kaprek cannot read', async (command, args) => {
     expect(await start(command, args)).toBe(5);
     expect(spawned).toBeUndefined();
@@ -365,6 +369,60 @@ describe('kaprek accounts exec', () => {
       finish(child);
     });
     expect(answers().map((a) => a.id ?? a.method)).toEqual(['session/update', 4]);
+  });
+
+  it('refuses a session once its account id stands for another organization than the running child', async () => {
+    const accounts = (org) => fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto2', tokenEnv: 'CLAUDE_TOKEN_KONTO2', org }] }));
+    accounts('aaaa1111');
+    await run(async (child) => {
+      accounts('bbbb2222');
+      bindSessionAccount(dataDir, 'demo-moved', 'konto2', { kind: 'token', org: 'bbbb2222' });
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"demo-moved"}}\n');
+      await tick();
+      finish(child);
+    });
+    expect(spawned.input).toBe('');
+    expect(answers().map((a) => a.id)).toEqual([1]);
+  });
+
+  it('notes the sessions of a batch answer', async () => {
+    await run(async (child) => {
+      stdin.write('[{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}},{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}]\n');
+      await tick();
+      child.stdout.write('[{"jsonrpc":"2.0","id":1,"result":{"sessionId":"demo-one"}},{"jsonrpc":"2.0","id":2,"result":{"sessionId":"demo-two"}}]\n');
+      await tick();
+      finish(child);
+    });
+    expect(sessionAccount(dataDir, 'demo-one')).toBe('konto2');
+    expect(sessionAccount(dataDir, 'demo-two')).toBe('konto2');
+  });
+
+  it('a refused batch leaves no answer to wait for: its ids can be used again', async () => {
+    const code = await run(async (child) => {
+      stdin.write('[{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}},{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"unknown"}}]\n');
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/list"}\n');
+      await tick();
+      child.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"sessions":[]}}\n');
+      await tick();
+      expect(child.killedWith).toBeUndefined();
+      finish(child);
+    });
+    expect(code).toBe(0);
+    expect(spawned.input).toBe('{"jsonrpc":"2.0","id":1,"method":"session/list"}\n');
+    expect(out).toContain('{"sessions":[]}');
+  });
+
+  it('refuses a line beyond the buffer limit that starts blank, and a session/new whose id stands behind it', async () => {
+    const pad = 'B'.repeat(4096);
+    const blank = `${' '.repeat(4096)}{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"unknown"}}\n`;
+    const late = `{"jsonrpc":"2.0","method":"session/new","params":{"cwd":"/demo"},"padding":"${pad}","id":7}\n`;
+    await run(async (child) => {
+      for (const l of [blank, late]) for (let i = 0; i < l.length; i += 1000) stdin.write(l.slice(i, i + 1000));
+      await tick();
+      finish(child);
+    }, { lineLimit: 1024 });
+    expect(spawned.input).toBe('');
+    expect(answers().map((a) => a.error.message)).toEqual([expect.stringMatching(/too large to check/), expect.stringMatching(/too large to check/)]);
   });
 
   it('persists the account from an ACP new response before allowing its load', async () => {

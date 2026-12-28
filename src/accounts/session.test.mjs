@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,6 +42,17 @@ describe('chooseSession', () => {
       accountsPath(dataDir),
       JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: null }, { id: 'konto2', tokenEnv: 'CLAUDE_TOKEN_KONTO2' }, { id: 'konto3', tokenEnv: 'CLAUDE_TOKEN_KONTO3' }] }),
     );
+  });
+
+  it('two processes noting the same session agree, even when one finds the other\'s file still empty', () => {
+    bindSessionAccount(dataDir, 'demo-race', 'konto1', { kind: 'token' });
+    const read = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce('');
+    try {
+      expect(() => bindSessionAccount(dataDir, 'demo-race', 'konto1', { kind: 'token' })).not.toThrow();
+      expect(read.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('pins the full login organization and refuses changed, missing or legacy identities', () => {

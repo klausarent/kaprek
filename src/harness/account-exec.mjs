@@ -23,8 +23,8 @@
 //                                      category 'access' → filed auth-error.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
-import { readContinuation, mentionsContinuation } from '../accounts/continuation.mjs';
+import { chooseSession, bindSessionAccount, sameIdentity } from '../accounts/session.mjs';
+import { readContinuation, mentionsContinuation, shimContinuation } from '../accounts/continuation.mjs';
 import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
 import { snapshotFromRateLimit } from './probe-account.mjs';
@@ -260,9 +260,8 @@ function isOpaque(command, args) {
   const name = command.split(/[\\/]/).at(-1).replace(/\.exe$/i, '').toLowerCase();
   if (SHELLS.has(name)) return true;
   if (name === 'node' && nodeSwitches(args).some((a) => /^-[^-]*[ep]/.test(a) || /^--(?:eval|print|import|require|loader|experimental-loader)(=|$)/.test(a))) return true;
-  // cmd.exe gets the arguments of a .cmd shim as one line and splits it at the spaces.
-  const shim = /\.(cmd|bat)$/i.test(command);
-  return ((shim || !DIRECT.has(name)) && args.some(mentionsContinuation)) || (shim && args.some((a) => /[&|<>^%!\r\n]/.test(a)));
+  if (/\.(cmd|bat)$/i.test(command)) return args.some((a) => shimContinuation(a) || /[&|<>^%!\r\n]/.test(a));
+  return !DIRECT.has(name) && args.some(mentionsContinuation);
 }
 
 export async function execWithAccount(command, args, {
@@ -353,13 +352,15 @@ export async function execWithAccount(command, args, {
       const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
       // `identity` differs when accounts.json came or went during the run.
       if (!bound.env || bound.pick.account.id !== accountId || !bound.identity !== !session.identity) throw new Error('Claude session account unavailable or different');
+      // The same account id may stand for another subscription by now.
+      if (bound.identity && !sameIdentity(session.identity, bound.identity)) throw new Error('Claude account changed since this agent started');
       opened.add(sessionId);
     };
     // Throws when this request must not reach the child. `sessionId` and
     // `meta` (params._meta) are undefined when the request has none, UNKNOWN
-    // when they could not be read.
-    const check = (method, id, sessionId, meta) => {
-      if (typeof method !== 'string' || !method.startsWith('session/')) return;
+    // when they could not be read. True: the answer names a new session.
+    const check = (method, sessionId, meta) => {
+      if (typeof method !== 'string' || !method.startsWith('session/')) return false;
       if (STARTS.has(method)) {
         if (meta === UNKNOWN) throw new Error('ACP session options too large to check');
         // `resume` here turns even a session/new into a continuation.
@@ -373,17 +374,16 @@ export async function execWithAccount(command, args, {
       }
       if (method === 'session/new') {
         if (session.identity?.kind === 'login' && !session.identity.org) throw new Error('Claude login identity unknown');
-        newRequests.add(id);
-        return;
+        return true;
       }
       if (sessionId === undefined) {
         // session/list and other requests without a session.
         if (OPENS.has(method)) throw new Error('Claude session ID missing');
-        return;
+        return false;
       }
-      if (!OPENS.has(method) && opened.has(sessionId)) return;
+      if (!OPENS.has(method) && opened.has(sessionId)) return false;
       requireOwn(sessionId);
-      if (method === 'session/fork') newRequests.add(id);
+      return method === 'session/fork';
     };
     const relayInput = (line) => {
       if (settled) return;
@@ -391,9 +391,9 @@ export async function execWithAccount(command, args, {
       try { msg = JSON.parse(line); } catch { /* Non-ACP command input. */ }
       const batch = Array.isArray(msg) ? msg : [msg];
       try {
-        for (const m of batch) {
-          if (m && typeof m === 'object') check(m.method, m.id, m.params?.sessionId, m.params?._meta);
-        }
+        const news = batch.filter((m) => m && typeof m === 'object' && check(m.method, m.params?.sessionId, m.params?._meta));
+        // Only now: a batch is refused as a whole.
+        for (const m of news) newRequests.add(m.id);
       } catch (err) {
         reject(batch.map((m) => m?.id ?? null), err);
         return;
@@ -408,6 +408,8 @@ export async function execWithAccount(command, args, {
       try {
         if (!head.startsWith('{')) {
           if (head.startsWith('[')) throw new Error('ACP batch too large to check');
+          // Nothing but blanks so far: a request may still follow.
+          if (!head) throw new Error('ACP request too large to check');
         } else {
           const f = scanHead(input);
           if (f.duplicate) throw new Error('ACP request ambiguous');
@@ -415,7 +417,11 @@ export async function execWithAccount(command, args, {
           if (!f.fields.has('method')) throw new Error('ACP request too large to check');
           const method = f.fields.get('method');
           const param = (name) => f.fields.has(`params.${name}`) ? f.fields.get(`params.${name}`) : f.paramsComplete ? undefined : UNKNOWN;
-          check(method, id, param('sessionId'), param('_meta'));
+          if (check(method, param('sessionId'), param('_meta'))) {
+            // Without its id the answer cannot be recognized and noted.
+            if (!f.fields.has('id')) throw new Error('ACP request too large to check');
+            newRequests.add(id);
+          }
         }
       } catch (err) {
         reject([id], err);
@@ -511,13 +517,11 @@ export async function execWithAccount(command, args, {
       try {
         let msg;
         try { msg = JSON.parse(line); } catch { /* Non-ACP output. */ }
-        if (msg && newRequests.has(msg.id) && !msg.method) {
-          newRequests.delete(msg.id);
-          if (!msg.error) {
-            if (typeof msg.result?.sessionId !== 'string' || !msg.result.sessionId) throw new Error('ACP new session ID missing');
-            if (session.identity) bindSessionAccount(dataDir, msg.result.sessionId, accountId, session.identity);
-            opened.add(msg.result.sessionId);
-          }
+        for (const m of Array.isArray(msg) ? msg : [msg]) {
+          if (!m || m.method || !newRequests.delete(m.id) || m.error) continue;
+          if (typeof m.result?.sessionId !== 'string' || !m.result.sessionId) throw new Error('ACP new session ID missing');
+          if (session.identity) bindSessionAccount(dataDir, m.result.sessionId, accountId, session.identity);
+          opened.add(m.result.sessionId);
         }
         for (const e of scanLine(line)) recorder?.event(e);
       } catch (err) { refuse(err); }

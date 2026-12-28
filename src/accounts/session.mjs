@@ -141,7 +141,15 @@ function bindingPath(dataDir, sessionId) {
 
 function sessionBinding(dataDir, sessionId) {
   try {
-    const saved = JSON.parse(fs.readFileSync(bindingPath(dataDir, sessionId), 'utf8'));
+    const file = bindingPath(dataDir, sessionId);
+    let text = fs.readFileSync(file, 'utf8');
+    // The turn and the SessionStart hook note the same session at once: an
+    // empty file was created a moment ago and is being written.
+    for (let i = 0; !text && i < 20; i++) {
+      sleepSync(10);
+      text = fs.readFileSync(file, 'utf8');
+    }
+    const saved = JSON.parse(text);
     if (saved.sessionId === sessionId && typeof saved.accountId === 'string' && saved.accountId) return saved;
   } catch {
     // Missing or damaged bindings must never lead to another account.
@@ -162,7 +170,7 @@ export function hasSessionBinding(dataDir, sessionId) {
 // organization is logged in and on its token everywhere else. Both are the
 // same account, so a session may move between them. What it must not do is
 // follow the machine's /login to another organization.
-function sameIdentity(saved, current) {
+export function sameIdentity(saved, current) {
   const logins = [saved, current].filter((i) => i?.kind === 'login');
   if (logins.some((i) => !i.org)) return false;
   if (logins.length === 2) return saved.org === current.org;
