@@ -408,7 +408,7 @@ describe('kaprek accounts exec', () => {
   it('refuses a continuation in executableArgs, on every request that starts Claude Code', async () => {
     bindSessionAccount(dataDir, 'demo-own', 'konto2');
     const request = (id, executableArgs, method = 'session/new') => JSON.stringify({ jsonrpc: '2.0', id, method, params: { sessionId: method === 'session/new' ? undefined : 'demo-own', _meta: { claudeCode: { options: { executableArgs } } } } }) + '\n';
-    const fine = [request(20, ['--verbose', '--max-turns', 3]), request(21, []), request(22, null)];
+    const fine = [request(20, ['--verbose', '--max-turns', 3]), request(21, []), request(22, null), request(23, '--verbose')];
     const bad = [['--resume', 'demo-foreign'], ['--resume=demo-own'], ['-rdemo-foreign'], ['--verbose', '--continue'], ['--session-id', 'demo-new'], ['attach', '7c5dcf5d'], [['--resume=demo-foreign']], '--continue'];
     await run(async (child) => {
       bad.forEach((args, i) => stdin.write(request(i + 1, args)));

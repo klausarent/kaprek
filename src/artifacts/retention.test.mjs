@@ -117,6 +117,19 @@ test('criterion 1: original deleted → reindexed search finds the preserved cop
   expect(hits[0].sessionId).toBe('sess-1');
 });
 
+test('switched off again: a copy left from before is no longer searched', async () => {
+  enableRetention();
+  const sessionFile = writeProject(rootDir, 'proj-a', 'sess-off-again', [SEED_LINE]);
+  await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
+  fs.rmSync(sessionFile);
+  await buildSearchIndex({ rootDir, dataDir });
+  expect(await searchSessions({ dataDir, query: 'deleted' })).toHaveLength(1);
+
+  fs.rmSync(path.join(dataDir, 'retention.json'));
+  await buildSearchIndex({ rootDir, dataDir });
+  expect(await searchSessions({ dataDir, query: 'deleted' })).toHaveLength(0);
+});
+
 test('criterion 2: original and copy present → exactly one hit (original wins)', async () => {
   enableRetention();
   const sessionFile = writeProject(rootDir, 'proj-a', 'sess-2', [SEED_LINE]);
