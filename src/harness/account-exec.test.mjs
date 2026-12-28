@@ -162,6 +162,24 @@ describe('kaprek accounts exec', () => {
     expect(spawned).toBeUndefined();
   });
 
+  // None of these words is about continuing a session: the name of the shell is
+  // all there is to see.
+  it.each([
+    ['cmd', ['/c', 'demo-agent']],
+    ['powershell', ['-File', 'demo-agent.ps1']],
+    ['pwsh.exe', ['-File', 'demo-agent.ps1']],
+    ['/bin/sh', ['-c', 'exec demo-agent']],
+    ['C:\\Program Files\\Git\\bin\\BASH.EXE', ['-c', 'exec demo-agent']],
+    ['dash', ['-c', 'exec demo-agent']],
+    ['zsh', ['-c', 'exec demo-agent']],
+    ['fish', ['-c', 'exec demo-agent']],
+    ['wsl', ['demo-agent']],
+  ])('refuses the shell %s %j, whatever it is asked to run', async (command, args) => {
+    expect(await start(command, args)).toBe(5);
+    expect(spawned).toBeUndefined();
+    expect(logs.join('\n')).toMatch(/undurchsichtiger Shell-Aufruf/);
+  });
+
   const start = (command, args) => execWithAccount(command, args, { dataDir, env, envFile: null, loginOrg: null, spawnFn: fakeSpawn((c) => finish(c)), stdin, stdout, log, parentPid: null });
 
   it.each([
@@ -575,6 +593,33 @@ describe('kaprek accounts exec', () => {
     }, { lineLimit: 1024 });
     expect(spawned.input).toBe(prompt(1, 'demo-own', '\ufeff') + text);
     expect(answers().map((a) => a.id)).toEqual([2, null]);
+  });
+
+  it('refuses a line beyond the buffer limit whose head names two sessions', async () => {
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
+    const line = `{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"demo-foreign","sessionId":"demo-own","prompt":[{"type":"text","text":"${'B'.repeat(4096)}"}]}}\n`;
+    await run(async (child) => {
+      for (let i = 0; i < line.length; i += 1000) stdin.write(line.slice(i, i + 1000));
+      await tick();
+      finish(child);
+    }, { lineLimit: 1024 });
+    expect(spawned.input).toBe('');
+    expect(answers().map((a) => a.error.message)).toEqual([expect.stringMatching(/ambiguous/)]);
+  });
+
+  it('ends the agent when a long answer carries two ids while a new session is awaited', async () => {
+    const answer = `{"jsonrpc":"2.0","id":1,"id":99,"result":{"modes":"${'B'.repeat(4096)}","sessionId":"demo-new"}}\n`;
+    const code = await run(async (child) => {
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}\n');
+      await tick();
+      for (let i = 0; i < answer.length && !child.killedWith; i += 1000) child.stdout.write(answer.slice(i, i + 1000));
+      await tick();
+      if (!child.killedWith) finish(child);
+    }, { lineLimit: 1024 });
+    expect(code).toBe(5);
+    expect(spawned.child.killedWith).toBe('SIGTERM');
+    expect(out).not.toContain('demo-new');
   });
 
   it('persists the account from an ACP new response before allowing its load', async () => {
