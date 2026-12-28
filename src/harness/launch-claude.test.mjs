@@ -109,6 +109,15 @@ it('starts on a prompt that only talks about flags', async () => {
   expect(await launchClaude(['-p', '--', '--from-pr'], opts)).toBe(0);
 });
 
+// PowerShell and cmd.exe hand the variable on as `Path`; session.env is a copy.
+it.skipIf(process.platform !== 'win32')('finds claude.cmd on a search path spelled Path', async () => {
+  const command = path.join(dataDir, 'claude.cmd');
+  fs.writeFileSync(command, '');
+  const opts = { dataDir, loginOrg: 'demo-org-a', env: { Path: dataDir }, envFile: null, spawnFn: fakeSpawn(), log };
+  expect(await launchClaude(['-p', 'demo'], opts)).toBe(0);
+  expect(spawned).toMatchObject({ command, opts: { shell: true } });
+});
+
 describe('through a .cmd shim, which cmd.exe takes apart word by word', () => {
   const id = '77777777-7777-4777-8777-777777777777';
   const opts = (command = 'C:\\demo\\claude.cmd') => ({ dataDir, loginOrg: 'demo-org-a', env: { PATH: '', KAPREK_CLAUDE_PATH: command }, envFile: null, spawnFn: fakeSpawn(), log });
@@ -125,6 +134,11 @@ describe('through a .cmd shim, which cmd.exe takes apart word by word', () => {
     ['a second command', ['-p', 'Müller & Söhne']],
     ['a variable', ['-p', '100 %PATH% sicher']],
     ['an escape', ['-p', 'hoch^2']],
+    ['a pipe', ['-p', 'a | b']],
+    ['an input file', ['-p', 'a < b']],
+    ['an output file', ['-p', 'a > b']],
+    ['a delayed variable', ['-p', 'Achtung!']],
+    ['a carriage return', ['-p', 'eins\rzwei']],
     ['a line break', ['-p', 'eins\nzwei']],
   ];
   it.each(unclear)('refuses %s and leaves no note', async (_, args) => {

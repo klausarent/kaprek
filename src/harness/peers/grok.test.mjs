@@ -263,6 +263,12 @@ test('a cmd shim resolves to its node entry and spawns without a shell', () => {
   expect(resolveGrokCli(env, { platform: 'win32' })).toEqual({ command: process.execPath, argsPrefix: [entry], useShell: false });
 });
 
+test('finds the CLI in a copied environment, where Windows spells the variable Path', () => {
+  const shimDir = tmpDir();
+  const { entry } = writeShim(shimDir);
+  expect(resolveGrokCli({ Path: shimDir }, { platform: 'win32' }).argsPrefix).toEqual([entry]);
+});
+
 test('a shim without a resolvable entry falls back to shell:true rather than failing', () => {
   const shimDir = tmpDir();
   const { shimPath } = writeShim(shimDir, { withEntry: false });

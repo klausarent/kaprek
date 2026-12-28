@@ -10,7 +10,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { KNOWN_READONLY_TOOLS } from './settings.mjs';
 import { createTurnClocks, IDLE_MS, TOOL_LEASE_MS, ACTIVE_TOTAL_MS, ABSOLUTE_MS } from './timeout.mjs';
-import { turnEnv } from './turn-env.mjs';
+import { turnEnv, windowsPath } from './turn-env.mjs';
 
 /**
  * Locates the Claude Code CLI and decides whether a shell is required.
@@ -31,7 +31,7 @@ export function resolveCli(env = process.env) {
   if (process.platform !== 'win32') return { command: 'claude', useShell: false };
 
   // Walk PATH for a native executable first, shim second.
-  const dirs = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const dirs = windowsPath(env).split(path.delimiter).filter(Boolean);
   const candidates = ['claude.exe', 'claude.cmd', 'claude.bat'];
   for (const dir of dirs) {
     for (const name of candidates) {

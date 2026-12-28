@@ -19,6 +19,15 @@ export function withoutVars(env, names, platform = process.platform) {
   return out;
 }
 
+/**
+ * The search path in a Windows environment. The variable is usually spelled
+ * `Path`: process.env finds it under any spelling, a copy only under that one.
+ * With both `PATH` wins, as it does when Node starts a process.
+ */
+export function windowsPath(env) {
+  return env.PATH ?? env[Object.keys(env).find((name) => name.toUpperCase() === 'PATH')] ?? '';
+}
+
 /** What a Claude Code turn may inherit from `env`: everything except API credentials. */
 export function turnEnv(env = process.env, platform = process.platform) {
   return withoutVars(env, API_CREDENTIALS, platform);

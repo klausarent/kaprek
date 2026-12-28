@@ -52,7 +52,7 @@ import {
   parsePeerAnswer,
   registerPeerDriver,
 } from './driver.mjs';
-import { foreignEnv } from '../turn-env.mjs';
+import { foreignEnv, windowsPath } from '../turn-env.mjs';
 
 /**
  * The biggest prompt this driver will hand the CLI, in UTF-8 bytes.
@@ -144,7 +144,7 @@ export function resolveGrokCli(env = process.env, { platform = process.platform 
   }
   if (platform !== 'win32') return { command: 'grok', argsPrefix: [], useShell: false };
 
-  const dirs = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const dirs = windowsPath(env).split(path.delimiter).filter(Boolean);
   for (const dir of dirs) {
     const full = path.join(dir, 'grok.exe');
     try {
