@@ -109,6 +109,11 @@ describe('parseUpdateArgs', () => {
     expect(parseUpdateArgs(['--check', '--help'])).toEqual({ mode: 'error', message: 'Cannot combine --check with --help' });
   });
 
+  test('combining --help and -h is an error', () => {
+    expect(parseUpdateArgs(['--help', '-h'])).toEqual({ mode: 'error', message: 'Cannot combine --help with -h' });
+    expect(parseUpdateArgs(['-h', '--help'])).toEqual({ mode: 'error', message: 'Cannot combine --help with -h' });
+  });
+
   test('duplicating a known flag is an error', () => {
     expect(parseUpdateArgs(['--help', '--help'])).toEqual({ mode: 'error', message: 'Duplicate --help argument' });
     expect(parseUpdateArgs(['--check', '--check'])).toEqual({ mode: 'error', message: 'Duplicate --check argument' });
@@ -250,28 +255,28 @@ describe('runningInstanceNotice', () => {
     expect(notice).toBeNull();
   });
 
-test('different version: one sentence with both versions and the restart note', () => {
-  const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true, version: '1.2.3' } });
-  expect(notice).toBe('Installed 1.3.0, runs 1.2.3 — kaprek stop now, then kaprek to restart.');
-});
+  test('different version: one sentence with both versions and the restart note', () => {
+    const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true, version: '1.2.3' } });
+    expect(notice).toBe('Installed 1.3.0, running 1.2.3. Run kaprek stop first, then run kaprek to start it again.');
+  });
 
-test('no version field: the unknown variant, for a holder older than this logic', () => {
-  const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true } });
-  expect(notice).toBe('Runs version: unknown (older than this update message) — kaprek stop now, then kaprek to restart.');
-});
+  test('no version field: the unknown variant', () => {
+    const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true } });
+    expect(notice).toBe('Installed 1.3.0, running version unknown. Run kaprek stop first, then run kaprek to start it again.');
+  });
 
-test('installed older than running: not an error, still stop first', () => {
-  const notice = runningInstanceNotice({ installed: '1.0.0', running: { running: true, version: '2.0.0' } });
-  expect(notice).toBe('Installed 1.0.0, runs 2.0.0 — kaprek stop now, then kaprek to restart.');
-  expect(notice).not.toMatch(/older/);
-  expect(notice).not.toMatch(/outdated/);
-});
+  test('installed older than running: not an error, still stop first', () => {
+    const notice = runningInstanceNotice({ installed: '1.0.0', running: { running: true, version: '2.0.0' } });
+    expect(notice).toBe('Installed 1.0.0, running 2.0.0. Run kaprek stop first, then run kaprek to start it again.');
+    expect(notice).not.toMatch(/older/);
+    expect(notice).not.toMatch(/outdated/);
+  });
 
-test('no instance running: no sentence at all', () => {
-  expect(runningInstanceNotice({ installed: '1.3.0', running: { running: false } })).toBeNull();
-  expect(runningInstanceNotice({ installed: '1.3.0', running: undefined })).toBeNull();
-  expect(runningInstanceNotice({ installed: '1.3.0', running: null })).toBeNull();
-});
+  test('no instance running: no sentence at all', () => {
+    expect(runningInstanceNotice({ installed: '1.3.0', running: { running: false } })).toBeNull();
+    expect(runningInstanceNotice({ installed: '1.3.0', running: undefined })).toBeNull();
+    expect(runningInstanceNotice({ installed: '1.3.0', running: null })).toBeNull();
+  });
 });
 
 describe('askRunningInstance', () => {

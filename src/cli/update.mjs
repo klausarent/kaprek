@@ -49,14 +49,14 @@ Usage:
   kaprek update              Check npm for a newer kaprek and install it if there is one
   kaprek update --check      Only look; change nothing
   kaprek update --help       Show this help
+  kaprek update -h           Show this help
 
 Accepted arguments:
   --check   Only look; change nothing
   --help    Show this help and exit 0
+  -h        Show this help and exit 0
 
-Any other argument, including a typo such as --chek or a word standing on its
-own, is an error. This command exits 1 and says so. It never installs, never
-queries the registry and never asks about a running instance.`;
+Any other argument or combination is an error: kaprek exits 1 before it contacts the registry or installs anything.`;
 
 /**
  * Works out how kaprek is running from the path it is running from.
@@ -114,6 +114,11 @@ export function parseUpdateArgs(argv) {
     } else {
       others.push(arg);
     }
+  }
+
+  // Both --help and -h together is an error (ambiguous)
+  if (known['--help'] > 0 && known['-h'] > 0) {
+    return { mode: 'error', message: 'Cannot combine --help with -h' };
   }
 
   if (others.length > 0) {
@@ -309,21 +314,23 @@ export async function askRunningInstance({ dataDir, ask = askInstance } = {}) {
 }
 
 /**
- * The honest-success sentence, or null when there is nothing to add.
- *
- * Four shapes, decided only from the greeting the lock provided:
- *   - no instance running  -> null (nothing to be stale)
- *   - running == installed -> null (plain success stands)
- *   - running != installed -> the restart note with both versions
- *   - no version field     -> "unbekannt", for a holder older than this logic
+ * Honest sentence about the instance that is currently running THIS data dir,
+ * or null when there is nothing to add. Decided only from the greeting the
+ * lock provided:
+ *   - no instance running            -> null (nothing to be stale)
+ *   - running version == installed   -> null (plain success stands)
+ *   - running version != installed   -> restart note with both versions
+ *   - no version field in greeting   -> restart note with "version unknown"
+ *   (The running instance tells us its own version; if it has no version
+ *   field it was started by an older holder that did not answer that
+ *   question, so we report the installed version and "version unknown".)
  */
 export function runningInstanceNotice({ installed, running }) {
   if (!running || !running.running) return null;
   const version = running.version;
-  const restart = 'kaprek stop now, then kaprek to restart.';
   if (typeof version !== 'string') {
-    return `Runs version: unknown (older than this update message) — ${restart}`;
+    return `Installed ${installed}, running version unknown. Run kaprek stop first, then run kaprek to start it again.`;
   }
   if (version === installed) return null;
-  return `Installed ${installed}, runs ${version} — kaprek stop now, then kaprek to restart.`;
+  return `Installed ${installed}, running ${version}. Run kaprek stop first, then run kaprek to start it again.`;
 }
