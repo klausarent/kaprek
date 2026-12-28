@@ -82,8 +82,8 @@ Changed:
 
 Fixed:
 
-- The proxy answers 502 to a request with a header Node refuses to send. That
-  request used to end the proxy, and every session behind it.
+- If a request cannot be passed on, the proxy answers 502 for it and keeps
+  running.
 - An action you approved for a trigger goes back to the inbox when its turn fails
   before it got to ask.
 - `kaprek doctor` says so when the Claude Code settings cannot be read. It used to
