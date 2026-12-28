@@ -513,6 +513,18 @@ test('Paket A: reindex mit ausgeschaltetem Schalter erstellt kein preserved/', a
   expect(fs.existsSync(path.join(dataDir, 'preserved'))).toBe(false);
 });
 
+test('Paket A: reindex with {"enabled": false} in retention.json copies nothing', async () => {
+  writeProject('proj-a', { s1: aiTitleLine('Digest Parser Fixture') });
+  fs.writeFileSync(path.join(dataDir, 'retention.json'), '{"enabled": false}', 'utf8');
+  const { url } = await boot({});
+
+  const res = await fetch(`${url}/api/search/reindex`, { method: 'POST', headers: APP_HEADERS });
+  expect(res.status).toBe(200);
+  const body = await res.json();
+  expect(body.preserved).toEqual({ copied: 0, skipped: 0, failed: 0 });
+  expect(fs.existsSync(path.join(dataDir, 'preserved'))).toBe(false);
+});
+
 test('GET /api/session/<slug>/<id>/artifacts returns the preserved-artifact manifest, defaulting to { files: [] }', async () => {
   writeProject('proj-a', { s1: aiTitleLine('x') });
   const { url } = await boot({});

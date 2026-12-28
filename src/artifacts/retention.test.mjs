@@ -93,6 +93,13 @@ test('criterion 6c: missing retention.json keeps the feature off', () => {
   expect(readRetentionEnabled(dataDir)).toBe(false);
 });
 
+test('criterion 6d: only "enabled": true switches it on, {"enabled": false} does not', () => {
+  for (const content of ['{"enabled": false}', '{"enabled": "true"}', '{"enabled": 1}', '{}', 'null', 'true']) {
+    fs.writeFileSync(path.join(dataDir, 'retention.json'), content, 'utf8');
+    expect(readRetentionEnabled(dataDir), content).toBe(false);
+  }
+});
+
 // --- criteria 1-2: searching ------------------------------------------------------
 
 test('criterion 1: original deleted → reindexed search finds the preserved copy, exactly one hit', async () => {
@@ -117,7 +124,10 @@ test('criterion 1: original deleted → reindexed search finds the preserved cop
   expect(hits[0].sessionId).toBe('sess-1');
 });
 
-test('switched off again: a copy left from before is no longer searched', async () => {
+test.each([
+  ['the file is gone', (file) => fs.rmSync(file)],
+  ['the file says {"enabled": false}', (file) => fs.writeFileSync(file, '{"enabled": false}', 'utf8')],
+])('switched off again, %s: a copy left from before stays on disk and is no longer searched', async (_name, switchOff) => {
   enableRetention();
   const sessionFile = writeProject(rootDir, 'proj-a', 'sess-off-again', [SEED_LINE]);
   await preserveTranscript(sessionFile, dataDir, { slug: 'proj-a' });
@@ -125,9 +135,10 @@ test('switched off again: a copy left from before is no longer searched', async 
   await buildSearchIndex({ rootDir, dataDir });
   expect(await searchSessions({ dataDir, query: 'deleted' })).toHaveLength(1);
 
-  fs.rmSync(path.join(dataDir, 'retention.json'));
+  switchOff(path.join(dataDir, 'retention.json'));
   await buildSearchIndex({ rootDir, dataDir });
   expect(await searchSessions({ dataDir, query: 'deleted' })).toHaveLength(0);
+  expect(fs.existsSync(preservedPath('proj-a', 'sess-off-again'))).toBe(true);
 });
 
 test('criterion 2: original and copy present → exactly one hit (original wins)', async () => {
