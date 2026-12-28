@@ -25,10 +25,10 @@ dropped both in 0.11.0. Viewing transcripts needs no sign-in.
 - `kaprek claude` refuses whatever continues a session without naming it by its
   id: `--continue`, `--fork-session`, `--from-pr`, `--teleport`, `--cloud`,
   `claude attach`, `claude respawn` and `--resume` without an id. Run plain
-  `claude` for those. Where `claude` is a `.cmd` file (an npm install on Windows),
-  cmd.exe splits a prompt into words. There it also refuses a prompt that holds
-  such a switch, a line break or one of `& | < > ^ % !`. Type the prompt inside
-  Claude Code, or point `KAPREK_CLAUDE_PATH` at a `claude.exe`.
+  `claude` for those. Where `claude` is a `.cmd` file other than the one an npm
+  install writes, it also refuses a prompt that holds such a switch, a line break
+  or one of `& | < > ^ % !`. Type the prompt inside Claude Code, or point
+  `KAPREK_CLAUDE_PATH` at a `claude.exe`.
 - `kaprek accounts exec` refuses the same, a shell command line it cannot read
   (`cmd /c …`, `sh -c …`), and a request that writes a session id into the name
   of an extra argument (`extraArgs: {"resume=<id>": null}`) or a switch into its
@@ -75,9 +75,9 @@ New:
 - An archive for transcripts Claude Code deletes, unfinished and off. With
   `{"enabled": true}` in `retention.json` in kaprek's data folder, "Build index"
   first copies every transcript to `preserved/` there, so a deleted session can
-  still be found by search. The copy keeps the whole text; only secrets kaprek
-  recognizes by their pattern are blacked out. The thread view cannot open an
-  archived session yet.
+  still be found by search. The copies keep the whole text; only secrets kaprek
+  recognizes by their pattern are blacked out. kaprek never deletes them. The
+  thread view cannot open an archived session yet.
 - `kaprek doctor` checks the proxy route: it fails when Claude Code is routed to a
   local kaprek proxy that is not running or listens on another port, and warns
   when the proxy does not start at login.
@@ -102,6 +102,21 @@ Changed:
 
 Fixed:
 
+- Redaction covers what the README says: the value after `TOKEN=`, `SECRET=`,
+  `API_KEY=` and `PASSWORD=`, with or without a prefix like `MY_`, in quotes, after
+  a colon and in JSON. The bare names used to stay readable, and so did
+  `"MY_TOKEN": "…"`. Names count only in capitals. The quotes around a value now
+  stay. `MAX_TOKENS=…` and references like `$TOKEN` are left alone.
+- A tool call shown while it runs is redacted even when the secret stands before
+  another field. It used to be passed on to the browser unredacted then.
+- Sessions already in the search index keep the text they were indexed with. To
+  redact them again, stop kaprek, delete `search.db` in its data folder and run
+  "Build index".
+- On Windows, a `claude.cmd` in a folder with a blank in its name starts. kaprek
+  starts the program behind the `claude.cmd` of an npm install itself, so prompts
+  arrive unchanged there. Other `.cmd` and `.bat` files get their arguments
+  quoted: an `&` or `|` in one no longer runs as a command. An argument with a
+  `%` or a line break is refused for those.
 - If a request cannot be passed on, the proxy answers 502 for it and keeps
   running.
 - An action you approved for a trigger goes back to the inbox when its turn fails
