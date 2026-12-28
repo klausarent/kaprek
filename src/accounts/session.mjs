@@ -77,13 +77,13 @@ export function sessionEnv({ base = process.env, account, token, proxyPort, stri
   return env;
 }
 
-function credentials(accounts, { env, envFile, loginOrg }) {
+function credentials(accounts, { env, envFile, loginOrg, dataDir }) {
   const tokens = new Map();
   const usable = new Set();
   const unusable = [];
   const reasons = new Map();
   for (const a of accounts) {
-    const t = resolveCredential(a, { env, envFile, loginOrg });
+    const t = resolveCredential(a, { env, envFile, loginOrg, dataDir });
     if (t.usable) {
       usable.add(a.id);
       tokens.set(a.id, t.token);
@@ -103,7 +103,7 @@ function credentials(accounts, { env, envFile, loginOrg }) {
  */
 export function refreshStale({ dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), loginOrg = loginOrgFrom(), probeFn = probeAccount, lock = acquireProbeLock } = {}) {
   const { accounts, thresholds, staleMinutes, probeModel, stripEnv = [] } = loadAccounts(dataDir);
-  const { tokens, usable } = credentials(accounts, { env, envFile, loginOrg });
+  const { tokens, usable } = credentials(accounts, { env, envFile, loginOrg, dataDir });
   const strip = [...new Set([...stripEnv, ...accounts.map((a) => a.tokenEnv).filter(Boolean)])];
   const staleRows = () =>
     pickAccount({ accounts, usable, quotas: readQuotas(dataDir), thresholds, now, staleMs: staleMinutes * 60_000 }).rows.filter((r) => r.stale && !r.full);
@@ -159,6 +159,11 @@ function sessionBinding(dataDir, sessionId) {
 
 export function sessionAccount(dataDir, sessionId) {
   return sessionBinding(dataDir, sessionId).accountId;
+}
+
+/** The sign-in a session was noted with. Throws like sessionAccount when there is no note. */
+export function sessionIdentity(dataDir, sessionId) {
+  return sessionBinding(dataDir, sessionId).identity;
 }
 
 /** Whether kaprek has noted an account for this session, readable or not. */
@@ -237,7 +242,7 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   const onLogin = !binding || (accountId === accounts[0].id && binding.identity?.kind === 'login');
   if (!configured && !(single && onLogin)) throw new Error('Claude account configuration unavailable');
   const candidates = accountId ? accounts.filter((a) => a.id === accountId) : accounts;
-  const { tokens, usable, unusable, reasons } = credentials(accounts, { env, envFile, loginOrg });
+  const { tokens, usable, unusable, reasons } = credentials(accounts, { env, envFile, loginOrg, dataDir });
   const identityFor = (account) => tokens.get(account.id)
     ? { kind: 'token', ...(account.org ? { org: account.org } : {}) }
     : { kind: 'login', org: loginOrg?.toLowerCase() || null };

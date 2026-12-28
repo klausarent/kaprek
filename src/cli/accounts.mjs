@@ -83,7 +83,7 @@ export async function runAccountsCommand(args, { dataDir, env = process.env, env
   const viaToken = new Set();
   const missing = new Map();
   for (const a of accounts) {
-    const c = resolveCredential(a, { env, envFile, loginOrg });
+    const c = resolveCredential(a, { env, envFile, loginOrg, dataDir });
     if (c.token) viaToken.add(a.id);
     if (c.usable) usable.add(a.id);
     else missing.set(a.id, c.reason === 'other-login' ? `anderer Login (Org ${a.org}…)` : `kein Token (${a.tokenEnv})`);

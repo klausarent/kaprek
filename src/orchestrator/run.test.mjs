@@ -1264,6 +1264,23 @@ test('a session whose account cannot be noted is stopped, and what it cost is in
   expect(events).toEqual(['init']);
 });
 
+test('a session whose account could not be noted at first is not picked up when it could be later', async () => {
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }] }));
+  const blocked = path.join(tmpDir, 'account-sessions');
+  fs.writeFileSync(blocked, 'a file where the notes would go');
+  const harness = {
+    startTurn: async ({ onEvent }) => {
+      onEvent({ type: 'init', sessionId: 'demo-session', tools: [], model: 'demo', permissionMode: 'default' });
+      fs.rmSync(blocked);
+      onEvent({ type: 'result', sessionId: 'demo-session', costUsd: 0, usage: {}, isError: false });
+      return { sessionId: 'demo-session', costUsd: 0, usage: {}, stopReason: 'aborted', error: null };
+    },
+  };
+  const result = await runTurn({ dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir });
+  expect(result).toMatchObject({ cliSessionId: null, stopReason: 'error', error: { message: expect.stringMatching(/account/i) } });
+  expect(fs.existsSync(blocked)).toBe(false);
+});
+
 test('the caller can still stop a turn that runs on an account', async () => {
   fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }] }));
   const stop = new AbortController();

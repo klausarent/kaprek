@@ -213,6 +213,23 @@ test('a token variable of accounts.json that looks like one of ZCode\'s own reac
   }
 });
 
+test('the search path reaches the child under the name Windows gives it', async () => {
+  const dir = tmpDir();
+  const seen = [];
+  const spawnFn = (command, args, options) => {
+    seen.push(options.env);
+    return (args.includes('plugins') ? fakePluginsListSpawn() : fakeCliAnswering('done', 'ok'))(command, args, options);
+  };
+  const { env, ...options } = happyOptions(dir, { zcode_demo_token: 'demo-token' });
+  // process.env on Windows: any spelling finds the variable, a copy only the listed one.
+  const vars = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH'));
+  vars.Path = 'demo-path';
+  const spelled = (name) => Object.keys(vars).find((n) => n.toUpperCase() === String(name).toUpperCase()) ?? name;
+  const windowsEnv = new Proxy(vars, { get: (target, name) => target[spelled(name)] });
+  await runGlmTurn({ cwd: dir, prompt: 'go', logDir: dir, ...options, env: windowsEnv, tokenVars: ['ZCODE_DEMO_TOKEN'], spawnFn });
+  expect(seen.map((e) => e.PATH)).toEqual(['demo-path', 'demo-path']);
+});
+
 // ---- pre-flight: plugins list + config.json (P1a) ----
 
 test('parsePluginsList / auditPluginsList: an enabled plugin with a non-none MCP id not in KNOWN_SAFE_MCP refuses the turn', async () => {

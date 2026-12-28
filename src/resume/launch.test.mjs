@@ -56,8 +56,16 @@ describe('buildResumeStart', () => {
     expect(r.args).toEqual([expect.stringMatching(/[\\/]bin[\\/]cli\.mjs$/), 'claude', '--dangerously-skip-permissions', '--resume', 'demo-session']);
     expect(fs.existsSync(r.args[0])).toBe(true);
     expect(r.preamble).toContain(`$env:KAPREK_DATA_DIR = ${psQuote(dataDir)}`);
-    // kaprek claude needs the token variables to find the account's token.
-    expect(r.env).toEqual({ PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDE_TOKEN_DEMO: 't' });
+    // kaprek claude needs the token variables to find the account's token. The
+    // one Claude Code reads holds demo-b's here, and with KAPREK_ACCOUNT gone
+    // nothing in the tab would say so.
+    expect(r.env).toEqual({ PATH: 'x', CLAUDE_TOKEN_DEMO: 't' });
+    expect(r.preamble.find((l) => l.startsWith('if ($env:KAPREK_ACCOUNT)'))).toContain("'Env:CLAUDE_CODE_OAUTH_TOKEN'");
+  });
+
+  it('leaves a noted session the setup token of a process no kaprek session started', () => {
+    bindSessionAccount(dataDir, session.id, 'demo-a', { kind: 'token' });
+    expect(buildResumeStart(session, { dataDir, env: { PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o' } }).env).toEqual({ PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o' });
   });
 
   it('still goes through `kaprek claude` when accounts.json is gone: that refuses, plain claude would not', () => {
@@ -77,7 +85,8 @@ describe('buildResumeStart', () => {
     const env = { PATH: 'x', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_BASE_URL: 'https://proxy.example' };
     const r = buildResumeStart(session, { dataDir, env });
     expect(r.env).toEqual({ PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_BASE_URL: 'https://proxy.example' });
-    expect(r.preamble.join('\n')).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    // Only a tab that turns out to be inside a kaprek session drops the token.
+    expect(r.preamble.filter((l) => !l.startsWith('if ($env:KAPREK_ACCOUNT)')).join('\n')).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
   });
 
   it('gives the other engines no Claude credential', () => {

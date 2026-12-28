@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { chooseSession, bindSessionAccount, dropSessionBinding, sameIdentity } from '../accounts/session.mjs';
+import { chooseSession, bindSessionAccount, dropSessionBinding, sameIdentity, sessionIdentity } from '../accounts/session.mjs';
 import { readContinuation, mentionsContinuation, shimContinuation } from '../accounts/continuation.mjs';
 import { accountsPath, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
@@ -360,8 +360,9 @@ export async function execWithAccount(command, args, {
       const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
       // `identity` differs when accounts.json came or went during the run.
       if (!bound.env || bound.pick.account.id !== accountId || !bound.identity !== !session.identity) throw new Error('Claude session account unavailable or different');
-      // The same account id may stand for another subscription by now.
-      if (bound.identity && !sameIdentity(session.identity, bound.identity)) throw new Error('Claude account changed since this agent started');
+      // The same account id may stand for another subscription by now. The note
+      // is compared directly too: a prefix in accounts.json can match both.
+      if (bound.identity && !(sameIdentity(session.identity, bound.identity) && sameIdentity(sessionIdentity(dataDir, sessionId), session.identity))) throw new Error('Claude account changed since this agent started');
       opened.add(sessionId);
     };
     // Throws when this request must not reach the child. `sessionId` and
@@ -411,16 +412,17 @@ export async function execWithAccount(command, args, {
     // A line beyond lineLimit (a pasted screenshot, say) is judged by its head
     // and then streamed; it is refused only when the head cannot settle it.
     const oversizedInput = () => {
-      if (!strict()) {
-        toChild(input);
-        inputMode = 'stream';
-        input = '';
-        return;
-      }
       const head = input.trimStart();
       let id = null;
       try {
-        if (!head.startsWith('{')) {
+        if (!strict()) {
+          // What cannot be read passes; a session named in it is looked up
+          // like in a short request.
+          const { fields } = scanHead(input);
+          const named = fields.get('params.sessionId');
+          if (fields.has('id')) id = fields.get('id');
+          if (typeof named === 'string') check(fields.get('method'), named);
+        } else if (!head.startsWith('{')) {
           if (head.startsWith('[')) throw new Error('ACP batch too large to check');
           // Nothing but blanks so far: a request may still follow.
           if (!head) throw new Error('ACP request too large to check');

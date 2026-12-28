@@ -105,6 +105,10 @@ describe('resolveToken', () => {
     expect(resolveToken(account, { env: inside('demo-b'), envFile: null })).toEqual({ usable: false, token: null });
     expect(resolveToken(account, { env: inside('demo-a'), envFile })).toEqual({ usable: true, token: 'inherited' });
     expect(resolveToken({ id: 'demo-a', tokenEnv: 'T' }, { env: { ...inside('demo-b'), T: 'named' }, envFile: null }).token).toBe('named');
+    // The same id in another data directory is another account.
+    const from = (dataDir) => ({ ...inside('demo-a'), KAPREK_ACCOUNT_IDENTITY: JSON.stringify({ kind: 'token', dataDir }) });
+    expect(resolveToken(account, { env: from(path.join(dir, 'x')), envFile, dataDir: path.join(dir, 'y') })).toEqual({ usable: true, token: 'own-token' });
+    expect(resolveToken(account, { env: from(path.join(dir, 'x')), envFile, dataDir: path.join(dir, 'x') })).toEqual({ usable: true, token: 'inherited' });
   });
 
   it('a named but missing token makes the account unusable', () => {

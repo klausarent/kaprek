@@ -346,11 +346,13 @@ export async function runTurn({
   let noteError = null;
   const noteStop = new AbortController();
   const noteSession = (sessionId) => {
+    // The turn is over for this session, even if a later attempt would work.
+    if (noteError) return false;
     if (accountId) {
       try {
         bindSessionAccount(dataDir, sessionId, accountId, accountIdentity);
       } catch (err) {
-        noteError ??= err;
+        noteError = err;
         return false;
       }
     }

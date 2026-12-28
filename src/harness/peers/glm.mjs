@@ -1113,9 +1113,10 @@ export async function runGlmTurn({
   // one addition, never overwritten when it is already set (a caller's
   // ZCODE_BUILTIN_PROVIDER_CONFIG_FILE, picked up by the ZCODE_ prefix rule,
   // still wins). Without it the CLI aborts before the model ever runs.
-  // `tokenVars` (accounts.json's Claude tokens) go first: one of them may be
-  // named ZCODE_….
-  const childEnv = buildGlmChildEnv(withoutVars(env, tokenVars));
+  // `tokenVars` (accounts.json's Claude tokens) go last: one of them may be
+  // named ZCODE_…, and a filtered copy of `env` would no longer find Path
+  // as PATH on Windows.
+  const childEnv = withoutVars(buildGlmChildEnv(env), tokenVars);
   if (!childEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE) childEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = providerConfigPath;
 
   // Prevention before detection: refuses before a turn ever starts if this

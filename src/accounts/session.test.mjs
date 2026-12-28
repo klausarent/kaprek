@@ -266,6 +266,18 @@ describe('bindFollowUpSession', () => {
     expect(hasSessionBinding(dataDir, 'demo-plain')).toBe(false);
   });
 
+  it('the token of the session kaprek was started from is not the one of the same id in another data directory', () => {
+    const accounts = JSON.stringify({ accounts: [{ id: 'demo', tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN' }] });
+    const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kaprek-followup-other-'));
+    for (const d of [dataDir, otherDir]) fs.writeFileSync(accountsPath(d), accounts);
+    const envFile = path.join(otherDir, 'demo.env');
+    fs.writeFileSync(envFile, 'CLAUDE_CODE_OAUTH_TOKEN=other-secret\n');
+    const { env } = chooseSession({ dataDir, env: { CLAUDE_CODE_OAUTH_TOKEN: 'demo-secret' }, envFile: null, loginOrg: null });
+    expect(chooseSession({ dataDir, env, envFile, loginOrg: null }).env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'demo-secret' });
+    expect(chooseSession({ dataDir: otherDir, env, envFile, loginOrg: null }).env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'other-secret' });
+    expect(chooseSession({ dataDir: otherDir, env, envFile: null, loginOrg: null }).env).toBeNull();
+  });
+
   it('the sign-in of the session kaprek was started from does not leak into the next one', () => {
     const base = { KAPREK_ACCOUNT: 'other', KAPREK_ACCOUNT_IDENTITY: '{"kind":"login","org":"bbbb2222-0000"}' };
     fs.unlinkSync(accountsPath(dataDir));

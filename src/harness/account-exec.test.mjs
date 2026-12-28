@@ -445,6 +445,21 @@ describe('kaprek accounts exec', () => {
     expect(answers().map((a) => a.id)).toEqual([1]);
   });
 
+  it('refuses a session of another organization even when accounts.json now names a prefix of both', async () => {
+    const accounts = (org) => fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto2', tokenEnv: 'CLAUDE_TOKEN_KONTO2', org }] }));
+    accounts('aaaa1111');
+    bindSessionAccount(dataDir, 'demo-same', 'konto2', { kind: 'token', org: 'aaaa1111' });
+    bindSessionAccount(dataDir, 'demo-moved', 'konto2', { kind: 'token', org: 'aaaa2222' });
+    await run(async (child) => {
+      accounts('aaaa');
+      for (const [id, sessionId] of [[1, 'demo-moved'], [2, 'demo-same']]) stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'session/load', params: { sessionId } })}\n`);
+      await tick();
+      finish(child);
+    });
+    expect(answers().map((a) => a.id)).toEqual([1]);
+    expect(spawned.input).toContain('demo-same');
+  });
+
   it('notes the sessions of a batch answer', async () => {
     await run(async (child) => {
       stdin.write('[{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}},{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}]\n');
@@ -576,6 +591,18 @@ describe('kaprek accounts exec', () => {
       });
       expect(spawned.input).toBe('');
       expect(answers().map((a) => a.id)).toEqual([1, 2]);
+    });
+
+    it('refuses it in a request beyond the buffer limit too, and passes the others', async () => {
+      bindSessionAccount(dataDir, 'demo-other', 'konto2', { kind: 'token' });
+      const load = (id, sessionId) => `{"jsonrpc":"2.0","id":${id},"method":"session/load","params":{"sessionId":"${sessionId}","_meta":{},"x":"${'B'.repeat(4096)}"}}\n`;
+      await run(async (child) => {
+        for (const l of [load(1, 'demo-other'), load(2, 'demo-unnoted')]) for (let i = 0; i < l.length; i += 1000) stdin.write(l.slice(i, i + 1000));
+        await tick();
+        finish(child);
+      }, { lineLimit: 1024 });
+      expect(spawned.input).toBe(load(2, 'demo-unnoted'));
+      expect(answers().map((a) => a.id)).toEqual([1]);
     });
 
     it('does not take over a token session once accounts.json appears during the run', async () => {

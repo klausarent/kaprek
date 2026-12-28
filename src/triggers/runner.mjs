@@ -1666,6 +1666,8 @@ export function createTriggerRunner({
       // Treating that as "already spent" is what keeps the reopen logic below
       // from reopening a question that was never going to be replayed anyway.
       let preApprovalSpent = !matchable;
+      // Unless the turn was refused before it started: then nobody asks again.
+      let refused = false;
 
       // Shared across BOTH attempts on purpose: the approval is good for one
       // execution, not one attempt.
@@ -1697,7 +1699,10 @@ export function createTriggerRunner({
           silent: false,
           // A turn refused before it started (an account that cannot be used,
           // say) never got to the action either: it takes the same way back.
-        }).catch((err) => ({ stopReason: 'error', error: { message: err?.message ?? String(err) } }));
+        }).catch((err) => {
+          refused = true;
+          return { stopReason: 'error', error: { message: err?.message ?? String(err) } };
+        });
 
       log(`trigger ${triggerId ?? 'unknown'}: running an approved action in a follow-up turn (chat ${chatId})`);
       let result = await runOnce();
@@ -1721,7 +1726,7 @@ export function createTriggerRunner({
       // happen, and without this they could neither see that nor approve it
       // again (found by a live run - the entry sat at decided/allow while the
       // command had never executed).
-      if (!preApprovalSpent && approvalStore) {
+      if ((!preApprovalSpent || (refused && !matchable)) && approvalStore) {
         const why = result?.error?.message ?? `the follow-up turn ended as ${result?.stopReason ?? 'unknown'} without running it`;
         try {
           await approvalStore.reopen(entry.id, { reason: why });

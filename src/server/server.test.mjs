@@ -3127,6 +3127,30 @@ test('replay: when the follow-up turn is refused before it starts, the approval 
   expect(entry).toMatchObject({ status: 'pending', decision: null, replayFailedReason: 'demo account unavailable' });
 });
 
+test('replay: a refused follow-up also hands back an approval whose input was too large to keep', async () => {
+  let turns = 0;
+  const harness = {
+    startTurn: async ({ onEvent, onApprovalRequest }) => {
+      turns += 1;
+      if (turns > 1) throw new Error('demo account unavailable');
+      onEvent?.({ type: 'init', sessionId: 's1', tools: [], model: 'm', permissionMode: 'default' });
+      await onApprovalRequest({ id: 'q-1', toolName: 'Bash', displayName: 'Bash', input: { command: 'x'.repeat(1024 * 1024) } });
+      return { sessionId: 's1', costUsd: 0, usage: {}, stopReason: 'result', error: null };
+    },
+  };
+  const { url, runner } = await boot({ harness, harnessName: 'fake' });
+  await postJson(`${url}/api/triggers`, everyMinutesTrigger({ id: 'ask-me', escalation: 'question' }));
+
+  await runner.fireTrigger('ask-me', { cause: { origin: 'schedule' } });
+  const filed = (await (await fetch(`${url}/api/approvals`)).json()).approvals[0];
+  expect(await postJson(`${url}/api/approvals/${filed.id}`, { chatId: filed.chatId, behavior: 'allow' })).toMatchObject({ status: 200 });
+
+  await vi.waitFor(async () => expect((await (await fetch(`${url}/api/approvals`)).json()).approvals).toHaveLength(1), { timeout: 4_000 });
+  expect(turns).toBe(2);
+  const entry = (await settledApprovalsFile(url)).find((e) => e.requestId === 'q-1');
+  expect(entry).toMatchObject({ status: 'pending', input: { _truncated: true }, replayFailedReason: 'demo account unavailable' });
+});
+
 /**
  * A harness whose turns answer in the relay's shape, plus a stub grok peer.
  * Neither ever reaches a real CLI: `boot` is handed the stub through

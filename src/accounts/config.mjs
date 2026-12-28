@@ -109,11 +109,22 @@ export function defaultEnvFile(home = os.homedir()) {
   return path.join(home, '.env');
 }
 
+/** Whether the kaprek session `env` belongs to was started from another data directory. */
+function startedElsewhere(env, dataDir) {
+  let from;
+  try {
+    from = JSON.parse(env.KAPREK_ACCOUNT_IDENTITY).dataDir;
+  } catch {
+    // Started without accounts.json, or by an older kaprek.
+  }
+  return Boolean(dataDir && from) && path.relative(from, path.resolve(dataDir)) !== '';
+}
+
 /**
  * The credential for one account. `token: null, usable: true` is the /login
  * credential; a named variable that is empty everywhere makes it unusable.
  */
-export function resolveToken(account, { env = process.env, envFile = defaultEnvFile() } = {}) {
+export function resolveToken(account, { env = process.env, envFile = defaultEnvFile(), dataDir = null } = {}) {
   if (!account?.tokenEnv) return { usable: true, token: null };
   const clean = (v) => {
     if (typeof v !== 'string') return '';
@@ -123,7 +134,8 @@ export function resolveToken(account, { env = process.env, envFile = defaultEnvF
   };
   // Inside a session kaprek started, this variable holds the token of that
   // session's account (KAPREK_ACCOUNT), whichever account names the variable.
-  const inherited = account.tokenEnv === 'CLAUDE_CODE_OAUTH_TOKEN' && env.KAPREK_ACCOUNT && env.KAPREK_ACCOUNT !== account.id;
+  // The same id in another data directory is another account.
+  const inherited = account.tokenEnv === 'CLAUDE_CODE_OAUTH_TOKEN' && env.KAPREK_ACCOUNT && (env.KAPREK_ACCOUNT !== account.id || startedElsewhere(env, dataDir));
   let token = inherited ? '' : clean(env[account.tokenEnv]);
   if (!token && envFile) {
     try {
@@ -156,7 +168,7 @@ export function loginOrgFrom(claudeJsonPath = defaultClaudeJsonPath()) {
  * token; a /login account bound to an organization only counts where that
  * organization is the one logged in.
  */
-export function resolveCredential(account, { env = process.env, envFile = defaultEnvFile(), loginOrg = loginOrgFrom() } = {}) {
+export function resolveCredential(account, { env = process.env, envFile = defaultEnvFile(), loginOrg = loginOrgFrom(), dataDir = null } = {}) {
   if (!account?.tokenEnv) {
     // Fail closed: an org-bound account is only usable where that org is known to be logged in.
     if (account?.org && !(loginOrg && loginOrg.toLowerCase().startsWith(account.org))) return { usable: false, token: null, reason: 'other-login' };
@@ -166,6 +178,6 @@ export function resolveCredential(account, { env = process.env, envFile = defaul
   // organization the /login is used (claude.ai connectors and all), the token
   // only elsewhere.
   if (account.org && loginOrg && loginOrg.toLowerCase().startsWith(account.org)) return { usable: true, token: null, reason: null };
-  const t = resolveToken(account, { env, envFile });
+  const t = resolveToken(account, { env, envFile, dataDir });
   return t.usable ? { ...t, reason: null } : { ...t, reason: 'no-token' };
 }

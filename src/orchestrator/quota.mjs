@@ -42,7 +42,7 @@ function claudeProviders(dataDir, { env, envFile, now, loginOrg }) {
   const usable = new Set();
   const credential = new Map();
   for (const a of accounts) {
-    const c = resolveCredential(a, { env, envFile, loginOrg });
+    const c = resolveCredential(a, { env, envFile, loginOrg, dataDir });
     if (c.usable) usable.add(a.id);
     credential.set(a.id, c.reason === 'other-login' ? 'elsewhere' : !c.usable ? 'missing' : c.token ? 'token' : 'login');
   }
