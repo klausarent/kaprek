@@ -404,6 +404,24 @@ describe('kaprek accounts exec', () => {
     expect(answers().map((a) => a.id)).toEqual([1, 2, 3, 4]);
   });
 
+  // The Agent SDK puts them in front of its own arguments.
+  it('refuses a continuation in executableArgs, on every request that starts Claude Code', async () => {
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    const request = (id, executableArgs, method = 'session/new') => JSON.stringify({ jsonrpc: '2.0', id, method, params: { sessionId: method === 'session/new' ? undefined : 'demo-own', _meta: { claudeCode: { options: { executableArgs } } } } }) + '\n';
+    const fine = [request(20, ['--verbose', '--max-turns', 3]), request(21, []), request(22, null)];
+    const bad = [['--resume', 'demo-foreign'], ['--resume=demo-own'], ['-rdemo-foreign'], ['--verbose', '--continue'], ['--session-id', 'demo-new'], ['attach', '7c5dcf5d'], [['--resume=demo-foreign']], '--continue'];
+    await run(async (child) => {
+      bad.forEach((args, i) => stdin.write(request(i + 1, args)));
+      ['session/load', 'session/resume', 'session/fork'].forEach((method, i) => stdin.write(request(i + 9, ['--resume', 'demo-foreign'], method)));
+      fine.forEach((line) => stdin.write(line));
+      await tick();
+      expect(child.killedWith).toBeUndefined();
+      finish(child);
+    });
+    expect(spawned.input).toBe(fine.join(''));
+    expect(answers().map((a) => a.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
   // claude-agent-acp up to 0.59 hands `--verbose` and the value on as two arguments.
   it('refuses a switch written into the value of an extra argument, on every request that starts Claude Code', async () => {
     bindSessionAccount(dataDir, 'demo-own', 'konto2');
