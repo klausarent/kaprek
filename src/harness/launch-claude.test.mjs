@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launchClaude } from './launch-claude.mjs';
+import { spawnParams } from './cmd-shim.mjs';
 import { accountsPath } from '../accounts/config.mjs';
 import { bindSessionAccount, hasSessionBinding, sessionAccount } from '../accounts/session.mjs';
 import { writeQuota } from '../proxy/store.mjs';
@@ -118,9 +119,10 @@ it.skipIf(process.platform !== 'win32')('finds claude.cmd on a search path spell
   expect(spawned).toMatchObject({ command, opts: { shell: true } });
 });
 
-describe('through a .cmd shim, which cmd.exe takes apart word by word', () => {
+describe('through a .cmd that is no npm shim', () => {
   const id = '77777777-7777-4777-8777-777777777777';
   const opts = (command = 'C:\\demo\\claude.cmd') => ({ dataDir, loginOrg: 'demo-org-a', env: { PATH: '', KAPREK_CLAUDE_PATH: command }, envFile: null, spawnFn: fakeSpawn(), log });
+  const quoted = (args) => spawnParams({ command: 'claude.cmd', useShell: true }, args).args;
   const unclear = [
     ['a switch in the prompt', ['-p', 'erkläre bitte --continue']],
     ['a short switch in the prompt', ['bash -c ls']],
@@ -162,22 +164,36 @@ describe('through a .cmd shim, which cmd.exe takes apart word by word', () => {
     ['a session of its own', ['--session-id', id]],
   ])('starts on %s', async (_, args) => {
     expect(await launchClaude(args, opts())).toBe(0);
-    expect(spawned.args.slice(-args.length)).toEqual(args);
+    expect(spawned.args.slice(-args.length)).toEqual(quoted(args));
     expect(spawned.opts.shell).toBe(true);
   });
 
   it('goes on with a noted session', async () => {
     bindSessionAccount(dataDir, id, 'konto1', { kind: 'login', org: 'demo-org-a' });
     expect(await launchClaude(['--resume', id, '-p', 'mach weiter'], opts())).toBe(0);
-    expect(spawned.args).toEqual(['--resume', id, '-p', 'mach weiter']);
+    expect(spawned.args).toEqual(['--resume', id, '-p', '"mach weiter"']);
   });
 
-  it('hands everything on without accounts.json', async () => {
+  it('hands everything on without accounts.json, except what cmd.exe cannot carry', async () => {
     fs.unlinkSync(accountsPath(dataDir));
     for (const [, args] of unclear) {
-      expect(await launchClaude(args, opts())).toBe(0);
-      expect(spawned.args).toEqual(args);
+      const lost = args.some((a) => /[%\r\n]/.test(a));
+      spawned = null;
+      expect(await launchClaude(args, opts())).toBe(lost ? 1 : 0);
+      if (lost) expect(spawned).toBeNull();
+      else expect(spawned.args).toEqual(quoted(args));
     }
+    expect(logs.join('\n')).toMatch(/KAPREK_CLAUDE_PATH/);
+  });
+
+  it.skipIf(process.platform !== 'win32')('an npm shim is started without cmd.exe, so every prompt goes', async () => {
+    const command = path.join(dataDir, 'claude.cmd');
+    const program = path.join(dataDir, 'claude.exe');
+    fs.writeFileSync(program, '');
+    fs.writeFileSync(command, ['@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0', '"%dp0%\\claude.exe"   %*', ''].join('\r\n'));
+    expect(await launchClaude(['-p', '100 % & "mehr"'], opts(command))).toBe(0);
+    expect(spawned).toMatchObject({ command: program, opts: { shell: false } });
+    expect(spawned.args.slice(-2)).toEqual(['-p', '100 % & "mehr"']);
   });
 });
 

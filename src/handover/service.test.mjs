@@ -292,7 +292,7 @@ describe('startHandovers', () => {
     const { switchId } = seed(1);
     const shimFirst = fakes({ autoCli: () => ({ command: 'C:\\npm\\claude.cmd', useShell: true }) });
     const auto = await startHandovers({ dataDir, switchId, account: 'auto', dryRun: true }, shimFirst.deps);
-    expect(auto.results[0].error).toMatch(/native claude\.exe/);
+    expect(auto.results[0].error).toMatch(/needs claude\.exe/);
     // the login start runs claude.exe itself and does not care what PATH lists first
     const login = await startHandovers({ dataDir, switchId, account: 'login', dryRun: true }, shimFirst.deps);
     expect(login.results[0]).toMatchObject({ ok: true, dryRun: true });

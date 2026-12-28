@@ -193,9 +193,9 @@ export async function startHandovers(
         // The login start runs claude.exe itself (PATHS.claude is never a shim).
         : account === 'login' && !claudePath ? 'claude CLI not found on this machine'
         // `kaprek claude` looks claude up on its own (KAPREK_CLAUDE_PATH, then
-        // PATH) and starts a .cmd shim through a shell, which splits the
-        // prompt at every space — so it is its lookup that is asked here.
-        : account === 'auto' && autoCli().useShell ? 'account "auto" needs a native claude.exe: `kaprek claude` would start a .cmd shim here, which cannot carry the prompt'
+        // PATH). A .cmd that is no npm shim goes through a shell, which may not
+        // carry the prompt — so it is its lookup that is asked here.
+        : account === 'auto' && autoCli().useShell ? 'account "auto" needs claude.exe or the claude.cmd npm installs: `kaprek claude` would start another .cmd file here, which may not carry the prompt'
         : null;
       if (dryRun) {
         results.push(refuse ? { ...base, ok: false, error: refuse } : { ...base, ok: true, dryRun: true });

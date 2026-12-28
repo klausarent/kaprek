@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveCli } from './claude-code.mjs';
+import { spawnParams } from './cmd-shim.mjs';
 
 const ALIASES = { five_hour: '5h', seven_day: '7d' };
 const AUTH_RE = /OAuth token (has )?expired|authentication_error|invalid bearer token|invalid x-api-key|Please run \/login|Not logged in/i;
@@ -60,7 +61,7 @@ export function probeDir() {
  * probe said nothing usable (network down, CLI missing).
  */
 export function probeAccount({ env, cwd, spawnFn = spawnSync, timeoutMs = 60_000, now = Date.now, model = DEFAULT_PROBE_MODEL } = {}) {
-  const { command, useShell } = resolveCli(env);
+  const cli = resolveCli(env);
   const own = cwd === undefined;
   try {
     if (own) cwd = probeDir();
@@ -69,7 +70,7 @@ export function probeAccount({ env, cwd, spawnFn = spawnSync, timeoutMs = 60_000
     return null;
   }
   try {
-    return probeIn({ env, cwd, spawnFn, timeoutMs, now, command, useShell, model });
+    return probeIn({ env, cwd, spawnFn, timeoutMs, now, cli, model });
   } finally {
     if (own) {
       try {
@@ -81,13 +82,13 @@ export function probeAccount({ env, cwd, spawnFn = spawnSync, timeoutMs = 60_000
   }
 }
 
-function probeIn({ env, cwd, spawnFn, timeoutMs, now, command, useShell, model }) {
-  // `--tools ""` turns every tool off; through cmd.exe the empty argument
-  // has to be spelled out or it vanishes.
-  const args = ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--max-turns', '1', '--setting-sources', 'project', '--strict-mcp-config', '--tools', useShell ? '""' : '', '--no-session-persistence', '--disable-slash-commands'];
+function probeIn({ env, cwd, spawnFn, timeoutMs, now, cli, model }) {
+  // `--tools ""` turns every tool off.
+  const args = ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--max-turns', '1', '--setting-sources', 'project', '--strict-mcp-config', '--tools', '', '--no-session-persistence', '--disable-slash-commands'];
   let r;
   try {
-    r = spawnFn(command, args, { cwd, env, input: 'Antworte nur mit: ok', encoding: 'utf8', timeout: timeoutMs, shell: useShell, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+    const start = spawnParams(cli, args);
+    r = spawnFn(start.command, start.args, { cwd, env, input: 'Antworte nur mit: ok', encoding: 'utf8', timeout: timeoutMs, shell: start.shell, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
   } catch {
     return null;
   }

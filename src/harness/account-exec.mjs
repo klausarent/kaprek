@@ -29,6 +29,7 @@ import { readContinuation, mentionsContinuation, unclearToShim } from '../accoun
 import { accountsPath, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
 import { snapshotFromRateLimit } from './probe-account.mjs';
+import { resolveCommand, spawnParams } from './cmd-shim.mjs';
 
 const RATE_KEY = '_claude/rateLimit';
 const FAILURE_KEY = 'sessionFailure';
@@ -542,8 +543,8 @@ export async function execWithAccount(command, args, {
       done(1);
     };
     try {
-      // .cmd/.bat shims only start through cmd.exe on Windows.
-      child = spawnFn(command, args, { env: childEnv, stdio: ['pipe', 'pipe', 'inherit'], shell: /\.(cmd|bat)$/i.test(command), windowsHide: true });
+      const start = spawnParams(resolveCommand(command), args);
+      child = spawnFn(start.command, start.args, { env: childEnv, stdio: ['pipe', 'pipe', 'inherit'], shell: start.shell, windowsHide: true });
     } catch (err) {
       notStarted(err);
       return;

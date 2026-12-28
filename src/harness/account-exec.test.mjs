@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { scanLine, scanHead, quotaRecorder, execWithAccount } from './account-exec.mjs';
+import { resolveCommand, spawnParams } from './cmd-shim.mjs';
 import { accountsPath } from '../accounts/config.mjs';
 import { bindSessionAccount, hasSessionBinding, sessionAccount } from '../accounts/session.mjs';
 import { writeQuota, readQuotas } from '../proxy/store.mjs';
@@ -776,7 +777,9 @@ describe('kaprek accounts exec', () => {
     ];
     it.each(opaque)('starts %s %j: with one account there is nothing to confuse', async (command, args) => {
       expect(await start(command, args)).toBe(0);
-      expect(spawned).toMatchObject({ command, args, opts: { env: { KAPREK_ACCOUNT: 'konto1' } } });
+      // npx.cmd goes through cmd.exe and gets its arguments quoted.
+      const passed = spawnParams(resolveCommand(command), args).args;
+      expect(spawned).toMatchObject({ args: passed, opts: { env: { KAPREK_ACCOUNT: 'konto1' } } });
       expect(fs.existsSync(notes())).toBe(false);
     });
 

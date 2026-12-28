@@ -11,24 +11,26 @@ import { performance } from 'node:perf_hooks';
 import { KNOWN_READONLY_TOOLS } from './settings.mjs';
 import { createTurnClocks, IDLE_MS, TOOL_LEASE_MS, ACTIVE_TOTAL_MS, ABSOLUTE_MS } from './timeout.mjs';
 import { turnEnv, windowsPath } from './turn-env.mjs';
+import { resolveCommand, spawnParams } from './cmd-shim.mjs';
 
 /**
  * Locates the Claude Code CLI and decides whether a shell is required.
  *
  * Installations differ: the native installer places a real `claude.exe` in
- * `~/.local/bin`, while an npm install leaves a `claude.cmd` shim. Only the
- * shim needs a shell; spawning an .exe through a shell fails in environments
+ * `~/.local/bin`, while an npm install leaves a `claude.cmd` shim, which is
+ * resolved to the program it starts (see cmd-shim.mjs). Only another kind of
+ * .cmd needs a shell; spawning an .exe through a shell fails in environments
  * where COMSPEC is not resolvable. `KAPREK_CLAUDE_PATH` overrides detection.
  *
- * @returns {{command: string, useShell: boolean}}
+ * @returns {{command: string, argsPrefix: string[], useShell: boolean}} for spawnParams()
  */
 export function resolveCli(env = process.env) {
   const override = env.KAPREK_CLAUDE_PATH;
   if (override) {
-    return { command: override, useShell: /\.(cmd|bat)$/i.test(override) };
+    return resolveCommand(override);
   }
 
-  if (process.platform !== 'win32') return { command: 'claude', useShell: false };
+  if (process.platform !== 'win32') return resolveCommand('claude');
 
   // Walk PATH for a native executable first, shim second.
   const dirs = windowsPath(env).split(path.delimiter).filter(Boolean);
@@ -38,7 +40,7 @@ export function resolveCli(env = process.env) {
       const full = path.join(dir, name);
       try {
         if (fs.existsSync(full)) {
-          return { command: full, useShell: /\.(cmd|bat)$/i.test(name) };
+          return resolveCommand(full);
         }
       } catch {
         // unreadable PATH entry — keep looking
@@ -46,7 +48,7 @@ export function resolveCli(env = process.env) {
     }
   }
   // Nothing found: let spawn fail with ENOENT and report it as an error event.
-  return { command: 'claude', useShell: false };
+  return resolveCommand('claude');
 }
 
 const MAX_STDERR_LEN = 8192;
@@ -429,21 +431,20 @@ export async function startTurn({
 
   const args = buildArgs({ sessionId, mcpConfigPath, permissionMode, allowedTools, settingsPath, effort, appendSystemPrompt, hasApprovalHandler: typeof onApprovalRequest === 'function' });
 
-  const { command, useShell } = resolveCli();
-
   let child;
   try {
-    child = spawnFn(command, args, {
+    const start = spawnParams(resolveCli(), args);
+    child = spawnFn(start.command, start.args, {
       cwd,
       // The account kaprek picked for this turn (src/accounts/session.mjs):
       // a full environment, or nothing — then the CLI inherits ours. Either
       // way without an API key: this is the one place every chat, trigger,
       // relay and council turn passes through.
       env: turnEnv(env),
-      // shell is only needed for .cmd/.bat shims (npm-style installs). A native
+      // shell is only needed for a .cmd/.bat that is no npm shim. A native
       // executable is spawned directly — using a shell there breaks in
       // environments where COMSPEC cannot be resolved (e.g. some MSYS shells).
-      shell: useShell,
+      shell: start.shell,
       stdio: ['pipe', 'pipe', 'pipe'],
       // POSIX only (panel review Fix-Runde 2, minor) — makes the child its
       // own process-group leader, which is what turns killChildTree()'s

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { resolveCli } from './claude-code.mjs';
+import { spawnParams } from './cmd-shim.mjs';
 import { chooseSession, bindSessionAccount, dropSessionBinding } from '../accounts/session.mjs';
 import { readContinuation, unclearToShim } from '../accounts/continuation.mjs';
 import { accountsPath, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
@@ -35,12 +36,12 @@ export async function launchClaude(args, { dataDir, env = process.env, envFile =
   try {
     session = chooseSession({ dataDir, env, envFile, loginOrg, now, sessionId: resumeId });
     if (session.env) cli = resolveCli(session.env);
-    // Through a .cmd shim a prompt arrives word by word, `--continue` in it as
-    // a switch, and a quote can swallow the `--` that ends the switches.
+    // A .cmd that is no npm shim may take a prompt apart: `--continue` in it
+    // arrives as a switch, and a quote swallows the `--` that ends the switches.
     if (cli?.useShell && session.identity) {
       const all = readContinuation(args);
       if (unclearToShim(args) || all.refused || all.resumeId !== resumeId || all.newId !== newId) {
-        log(`kaprek: ${cli.command} läuft über cmd.exe, das den Prompt in Wörter zerlegt: Ein Schalter oder Sonderzeichen darin käme als Befehl an, Start verweigert. Den Prompt erst in Claude Code eingeben oder KAPREK_CLAUDE_PATH auf claude.exe setzen.`);
+        log(`kaprek: ${cli.command} läuft über cmd.exe, das den Prompt in Wörter zerlegen kann: Ein Schalter oder Sonderzeichen darin käme als Befehl an, Start verweigert. Den Prompt erst in Claude Code eingeben oder KAPREK_CLAUDE_PATH auf claude.exe setzen.`);
         return 5;
       }
     }
@@ -66,7 +67,6 @@ export async function launchClaude(args, { dataDir, env = process.env, envFile =
       `${pick.overThreshold ? ' · über der Schwelle, alle anderen voller' : ''}` +
       `${session.proxyPort ? ` · über Proxy :${session.proxyPort}` : ' · ohne Proxy'}`,
   );
-  const { command, useShell } = cli;
   const ignore = () => {};
   process.on('SIGINT', ignore);
   try {
@@ -79,7 +79,8 @@ export async function launchClaude(args, { dataDir, env = process.env, envFile =
         resolve(1);
       };
       try {
-        child = spawnFn(command, args, { stdio: 'inherit', env: session.env, shell: useShell });
+        const start = spawnParams(cli, args);
+        child = spawnFn(start.command, start.args, { stdio: 'inherit', env: session.env, shell: start.shell });
       } catch (err) {
         notStarted(err);
         return;
