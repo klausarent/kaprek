@@ -32,9 +32,10 @@ dropped both in 0.11.0. Viewing transcripts needs no sign-in.
 - `kaprek accounts exec` no longer starts the command on the `/login` when every
   account is full (exit 4) or none is usable (exit 5).
 - An ACP client that loads a session of another account gets an error for that
-  request. The agent stays on the account it was started with. A session request
-  behind a byte order mark or a no-break space is checked like any other, and one
-  that is not valid JSON gets an error.
+  request. The agent stays on the account it was started with. The error says
+  whether the session is on another account or its own one is full. A session
+  request behind a byte order mark or a no-break space is checked like any other,
+  and one that is not valid JSON gets an error.
 - While `accounts.json` cannot be read or names no valid account, no chat turn,
   `kaprek claude` or `kaprek accounts exec` starts. `kaprek accounts` says so.
 - `kaprek accounts` names every entry it leaves out with the reason, a misspelled
@@ -54,7 +55,9 @@ dropped both in 0.11.0. Viewing transcripts needs no sign-in.
 Your sessions run on the `/login` as before, and kaprek writes no account notes.
 `kaprek claude` and `kaprek accounts exec` hand every switch on as before.
 `kaprek accounts exec` now stops with exit 4 when the last reading says the
-`/login` is full, the way `kaprek claude` already did.
+`/login` is full, the way `kaprek claude` already did. An ACP client whose agent
+is running by then gets an error when it loads an older session, with the time
+the account is free again. New sessions and those already open go on.
 
 ### For everyone
 

@@ -370,8 +370,15 @@ export async function execWithAccount(command, args, {
     const requireOwn = (sessionId) => {
       if (typeof sessionId !== 'string' || !sessionId) throw new Error('Claude session ID missing or unreadable');
       const bound = chooseSession({ dataDir, env, envFile, loginOrg, now: now(), sessionId });
-      // `identity` differs when accounts.json came or went during the run.
-      if (!bound.env || bound.pick.account.id !== accountId || !bound.identity !== !session.identity) throw new Error('Claude session account unavailable or different');
+      if (bound.configured !== session.configured) throw new Error('accounts.json came or went since this agent started, start the agent again');
+      if (bound.accountId !== accountId) throw new Error(`the session belongs to Claude account ${bound.accountId}, this agent runs on ${accountId}`);
+      if (!bound.env) {
+        const account = session.configured ? `Claude account ${accountId}` : 'the Claude account of the /login';
+        const { exhausted, retryAt } = bound.pick;
+        // Its credential is there (chooseSession checks that first), so without
+        // `exhausted` the last answer to it was a sign-in error.
+        throw new Error(exhausted ? `${account} is full${retryAt ? ` until ${retryAt}` : ''}` : `the last sign-in of ${account} was refused, \`kaprek accounts\` shows it`);
+      }
       // The same account id may stand for another subscription by now. The note
       // is compared directly too: a prefix in accounts.json can match both.
       if (bound.identity && !(sameIdentity(session.identity, bound.identity) && sameIdentity(sessionIdentity(dataDir, sessionId), session.identity))) throw new Error('Claude account changed since this agent started');

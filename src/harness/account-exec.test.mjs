@@ -251,6 +251,43 @@ describe('kaprek accounts exec', () => {
     expect(answers()).toEqual([{ jsonrpc: '2.0', id: 4, error: { code: -32603, message: expect.stringContaining('kaprek:') } }]);
   });
 
+  const loadOf = (sessionId) => `{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"${sessionId}"}}\n`;
+  const full = { seenAt: new Date().toISOString(), windows: { '5h': { usedPercent: 100, resetsAt: '2999-01-01T00:00:00Z' } } };
+  /** The error a session/load gets after `change` happened behind the running agent. */
+  const refusedLoad = async (sessionId, change = () => {}) => {
+    expect(await run(async (child) => {
+      change();
+      stdin.write(loadOf(sessionId));
+      await tick();
+      expect(child.killedWith).toBeUndefined();
+      finish(child);
+    })).toBe(0);
+    expect(spawned.input).toBe('');
+    return answers()[0].error.message;
+  };
+
+  it('says whether the session is on another account or its own one is full, refused or gone', async () => {
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1', { kind: 'token' });
+    bindSessionAccount(dataDir, 'demo-own', 'konto2', { kind: 'token' });
+    const again = async (...args) => {
+      out = '';
+      stdin = new PassThrough();
+      return refusedLoad(...args);
+    };
+    expect(await again('demo-foreign')).toBe('kaprek: the session belongs to Claude account konto1, this agent runs on konto2');
+    // Whose session it is comes first: konto1 having room again would not help.
+    expect(await again('demo-foreign', () => writeQuota(dataDir, full, 'h', 'konto1'))).toMatch(/belongs to Claude account konto1/);
+    expect(await again('demo-own', () => writeQuota(dataDir, full, 'h', 'konto2'))).toBe('kaprek: Claude account konto2 is full until 2999-01-01T00:00:00.000Z');
+    writeQuota(dataDir, { ...full, windows: {} }, 'h', 'konto2');
+    expect(await again('demo-own', () => writeQuota(dataDir, { seenAt: new Date().toISOString(), status: 'auth-error', authError: true, windows: {} }, 'h', 'konto2'))).toMatch(/last sign-in of Claude account konto2 was refused/);
+    writeQuota(dataDir, { ...full, windows: {} }, 'h', 'konto2');
+    expect(await again('demo-own', () => fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: 'CLAUDE_TOKEN_KONTO1' }] })))).toMatch(/account konto2.*no longer in accounts\.json/);
+  });
+
+  it('says so when accounts.json goes while the agent runs', async () => {
+    expect(await refusedLoad('demo-unnoted', () => fs.unlinkSync(accountsPath(dataDir)))).toMatch(/accounts\.json came or went/);
+  });
+
   it('names the wrong entry in accounts.json that keeps a session from going on', async () => {
     bindSessionAccount(dataDir, 'demo-own', 'konto2', { kind: 'token' });
     const own = JSON.parse(fs.readFileSync(accountsPath(dataDir), 'utf8'));
@@ -671,6 +708,24 @@ describe('kaprek accounts exec', () => {
       expect(answers().filter((a) => a.error)).toEqual([]);
       expect(await start('claude', ['--session-id', 'demo-new'])).toBe(0);
       expect(fs.existsSync(notes())).toBe(false);
+    });
+
+    it('names the full /login as the reason a session does not load; new and open ones go on', async () => {
+      const line = (id, method, params) => `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`;
+      const passing = [line(1, 'session/new', {}), line(3, 'session/prompt', { sessionId: 'demo-own', prompt: [] }), line(4, 'session/new', {})];
+      await run(async (child) => {
+        stdin.write(passing[0]);
+        await tick();
+        child.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"sessionId":"demo-own"}}\n');
+        await tick();
+        writeQuota(dataDir, full, 'h', 'konto1');
+        stdin.write(line(2, 'session/load', { sessionId: 'demo-unnoted' }));
+        stdin.write(passing[1] + passing[2]);
+        await tick();
+        finish(child);
+      });
+      expect(spawned.input).toBe(passing.join(''));
+      expect(answers().filter((a) => a.error)).toEqual([{ jsonrpc: '2.0', id: 2, error: { code: -32603, message: 'kaprek: the Claude account of the /login is full until 2999-01-01T00:00:00.000Z' } }]);
     });
 
     const opaque = [

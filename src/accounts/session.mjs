@@ -250,8 +250,9 @@ function whyMissing(accountId, dropped) {
 
 /**
  * Load accounts, check credentials, read the windows (fresh ones with `probe`), pick, and build the env.
- * `identity` is null without accounts.json: there is one account, the /login,
- * and callers note nothing about the session.
+ * `identity` is null without accounts.json (`configured` false): there is one
+ * account, the /login, and callers note nothing about the session. `accountId`
+ * is the account of the session asked for, also while that account is full.
  */
 export function chooseSession({ dataDir, env = process.env, envFile = defaultEnvFile(), now = Date.now(), loginOrg = loginOrgFrom(), probe = false, probeFn, sessionId } = {}) {
   const { accounts, thresholds, staleMinutes, configured, stripEnv = [], dropped } = loadAccounts(dataDir);
@@ -288,5 +289,5 @@ export function chooseSession({ dataDir, env = process.env, envFile = defaultEnv
   const strip = [...new Set([...stripEnv, ...accounts.map((a) => a.tokenEnv).filter(Boolean)])];
   const identity = pick.account && !single ? identityFor(pick.account) : null;
   const sessionEnvironment = pick.account ? sessionEnv({ base: env, account: pick.account, token: tokens.get(pick.account.id), proxyPort, strip, identity: identity && { ...identity, dataDir: path.resolve(dataDir) } }) : null;
-  return { pick, env: sessionEnvironment, identity, unusable, proxyPort, probed };
+  return { pick, env: sessionEnvironment, identity, configured, accountId: sessionId ? candidates[0].id : null, unusable, proxyPort, probed };
 }
