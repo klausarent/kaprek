@@ -1666,12 +1666,13 @@ export function createTriggerRunner({
       // Treating that as "already spent" is what keeps the reopen logic below
       // from reopening a question that was never going to be replayed anyway.
       let preApprovalSpent = !matchable;
-      // Unless the turn was refused before it started: then nobody asks again.
-      let refused = false;
+      // Unless the turn failed before it asked: then nobody will.
+      let asked = false;
 
       // Shared across BOTH attempts on purpose: the approval is good for one
       // execution, not one attempt.
       const handler = (request) => {
+        asked = true;
         if (!preApprovalSpent && request.toolName === entry.toolName && canonicalInput(request.input ?? null) === wanted) {
           preApprovalSpent = true;
           return Promise.resolve({ behavior: 'allow' });
@@ -1699,10 +1700,7 @@ export function createTriggerRunner({
           silent: false,
           // A turn refused before it started (an account that cannot be used,
           // say) never got to the action either: it takes the same way back.
-        }).catch((err) => {
-          refused = true;
-          return { stopReason: 'error', error: { message: err?.message ?? String(err) } };
-        });
+        }).catch((err) => ({ stopReason: 'error', error: { message: err?.message ?? String(err) } }));
 
       log(`trigger ${triggerId ?? 'unknown'}: running an approved action in a follow-up turn (chat ${chatId})`);
       let result = await runOnce();
@@ -1726,7 +1724,8 @@ export function createTriggerRunner({
       // happen, and without this they could neither see that nor approve it
       // again (found by a live run - the entry sat at decided/allow while the
       // command had never executed).
-      if ((!preApprovalSpent || (refused && !matchable)) && approvalStore) {
+      const neverAsked = !matchable && !asked && result?.stopReason === 'error';
+      if ((!preApprovalSpent || neverAsked) && approvalStore) {
         const why = result?.error?.message ?? `the follow-up turn ended as ${result?.stopReason ?? 'unknown'} without running it`;
         try {
           await approvalStore.reopen(entry.id, { reason: why });

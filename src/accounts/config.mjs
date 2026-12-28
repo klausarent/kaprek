@@ -109,15 +109,22 @@ export function defaultEnvFile(home = os.homedir()) {
   return path.join(home, '.env');
 }
 
-/** Whether the kaprek session `env` belongs to was started from another data directory. */
-function startedElsewhere(env, dataDir) {
-  let from;
+/**
+ * Whether CLAUDE_CODE_OAUTH_TOKEN in `env` is what kaprek gave a session of
+ * another account. The same id is another account in another data directory,
+ * and once accounts.json names another organization for it.
+ */
+function isOthersToken(env, account, dataDir) {
+  if (!env.KAPREK_ACCOUNT) return false;
+  if (env.KAPREK_ACCOUNT !== account.id) return true;
+  let from = null;
   try {
-    from = JSON.parse(env.KAPREK_ACCOUNT_IDENTITY).dataDir;
+    from = JSON.parse(env.KAPREK_ACCOUNT_IDENTITY);
   } catch {
     // Started without accounts.json, or by an older kaprek.
   }
-  return Boolean(dataDir && from) && path.relative(from, path.resolve(dataDir)) !== '';
+  if (dataDir && from?.dataDir && path.relative(from.dataDir, path.resolve(dataDir)) !== '') return true;
+  return Boolean(from?.org && account.org) && !from.org.startsWith(account.org) && !account.org.startsWith(from.org);
 }
 
 /**
@@ -133,10 +140,8 @@ export function resolveToken(account, { env = process.env, envFile = defaultEnvF
     return s.length >= 2 && /^(["']).*\1$/.test(s) ? s.slice(1, -1) : s;
   };
   // Inside a session kaprek started, this variable holds the token of that
-  // session's account (KAPREK_ACCOUNT), whichever account names the variable.
-  // The same id in another data directory is another account.
-  const inherited = account.tokenEnv === 'CLAUDE_CODE_OAUTH_TOKEN' && env.KAPREK_ACCOUNT && (env.KAPREK_ACCOUNT !== account.id || startedElsewhere(env, dataDir));
-  let token = inherited ? '' : clean(env[account.tokenEnv]);
+  // session's account, whichever account names the variable.
+  let token = account.tokenEnv === 'CLAUDE_CODE_OAUTH_TOKEN' && isOthersToken(env, account, dataDir) ? '' : clean(env[account.tokenEnv]);
   if (!token && envFile) {
     try {
       token = clean(parseEnvFile(fs.readFileSync(envFile, 'utf8'))[account.tokenEnv]);

@@ -197,18 +197,19 @@ export function buildResumeArgs(session, { skip = true } = {}) {
 // The proxy route and the tag of the account `kaprek claude` picked for the
 // session this process was started from. Without the tag, a base URL is the
 // person's own setting.
-const ACCOUNT_ROUTE = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_OAUTH_TOKEN', 'KAPREK_ACCOUNT', 'KAPREK_ACCOUNT_IDENTITY'];
+const PROXY_ROUTE = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS'];
+const ACCOUNT_ROUTE = [...PROXY_ROUTE, 'CLAUDE_CODE_OAUTH_TOKEN', 'KAPREK_ACCOUNT', 'KAPREK_ACCOUNT_IDENTITY'];
 
 /**
  * Environment and script lines for a tab without `names` and without another
  * session's account route. Both, because Windows Terminal may give the tab an
  * environment of its own (see buildScript).
  */
-export function tabWithout(names, env = process.env) {
+export function tabWithout(names, env = process.env, route = ACCOUNT_ROUTE) {
   const remove = (vars) => `Remove-Item -LiteralPath ${vars.map((name) => psQuote(`Env:${name}`)).join(',')} -ErrorAction SilentlyContinue`;
   return {
-    env: withoutVars(tabEnv(env), [...names, ...(env.KAPREK_ACCOUNT ? ACCOUNT_ROUTE : [])], 'win32'),
-    preamble: [remove(names), `if ($env:KAPREK_ACCOUNT) { ${remove(ACCOUNT_ROUTE)} }`],
+    env: withoutVars(tabEnv(env), [...names, ...(env.KAPREK_ACCOUNT ? route : [])], 'win32'),
+    preamble: [remove(names), `if ($env:KAPREK_ACCOUNT) { ${remove(route)} }`],
   };
 }
 
@@ -224,7 +225,9 @@ export function buildResumeStart(session, { skip = true, dataDir = null, env = p
   const { exe, args } = buildResumeArgs(session, { skip });
   const claude = session.engine === 'claude';
   if (claude && exe && dataDir && hasSessionBinding(dataDir, session.id)) {
-    const tab = tabWithout(API_CREDENTIALS, env);
+    // It keeps the token variables, and KAPREK_ACCOUNT with them: that says
+    // whose token CLAUDE_CODE_OAUTH_TOKEN is.
+    const tab = tabWithout(API_CREDENTIALS, env, PROXY_ROUTE);
     tab.preamble.push(`$env:KAPREK_DATA_DIR = ${psQuote(dataDir)}`);
     return { exe: process.execPath, args: [CLI_ENTRY, 'claude', ...args], ...tab };
   }

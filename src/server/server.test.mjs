@@ -3127,28 +3127,48 @@ test('replay: when the follow-up turn is refused before it starts, the approval 
   expect(entry).toMatchObject({ status: 'pending', decision: null, replayFailedReason: 'demo account unavailable' });
 });
 
-test('replay: a refused follow-up also hands back an approval whose input was too large to keep', async () => {
+/** Approves a question whose input was too large to keep; the follow-up turn is `followUp`. */
+async function approveTruncated(followUp) {
   let turns = 0;
   const harness = {
-    startTurn: async ({ onEvent, onApprovalRequest }) => {
+    startTurn: async (options) => {
       turns += 1;
-      if (turns > 1) throw new Error('demo account unavailable');
-      onEvent?.({ type: 'init', sessionId: 's1', tools: [], model: 'm', permissionMode: 'default' });
-      await onApprovalRequest({ id: 'q-1', toolName: 'Bash', displayName: 'Bash', input: { command: 'x'.repeat(1024 * 1024) } });
+      if (turns > 1) return followUp(options);
+      options.onEvent?.({ type: 'init', sessionId: 's1', tools: [], model: 'm', permissionMode: 'default' });
+      await options.onApprovalRequest({ id: 'q-1', toolName: 'Bash', displayName: 'Bash', input: { command: 'x'.repeat(1024 * 1024) } });
       return { sessionId: 's1', costUsd: 0, usage: {}, stopReason: 'result', error: null };
     },
   };
   const { url, runner } = await boot({ harness, harnessName: 'fake' });
   await postJson(`${url}/api/triggers`, everyMinutesTrigger({ id: 'ask-me', escalation: 'question' }));
-
   await runner.fireTrigger('ask-me', { cause: { origin: 'schedule' } });
   const filed = (await (await fetch(`${url}/api/approvals`)).json()).approvals[0];
   expect(await postJson(`${url}/api/approvals/${filed.id}`, { chatId: filed.chatId, behavior: 'allow' })).toMatchObject({ status: 200 });
-
-  await vi.waitFor(async () => expect((await (await fetch(`${url}/api/approvals`)).json()).approvals).toHaveLength(1), { timeout: 4_000 });
+  const open = await vi.waitFor(async () => {
+    const list = (await (await fetch(`${url}/api/approvals`)).json()).approvals;
+    expect(list).toHaveLength(1);
+    return list;
+  }, { timeout: 4_000 });
   expect(turns).toBe(2);
-  const entry = (await settledApprovalsFile(url)).find((e) => e.requestId === 'q-1');
-  expect(entry).toMatchObject({ status: 'pending', input: { _truncated: true }, replayFailedReason: 'demo account unavailable' });
+  return { open: open.map((a) => a.id), entries: await settledApprovalsFile(url) };
+}
+
+test.each([
+  ['is refused', () => { throw new Error('demo account unavailable'); }],
+  ['fails to start', () => ({ sessionId: null, costUsd: null, usage: null, stopReason: 'error', error: { message: 'demo account unavailable' } })],
+])('replay: a follow-up that %s also hands back an approval whose input was too large to keep', async (_, followUp) => {
+  const { open, entries } = await approveTruncated(followUp);
+  expect(open).toEqual(['q-1']);
+  expect(entries.find((e) => e.requestId === 'q-1')).toMatchObject({ status: 'pending', input: { _truncated: true }, replayFailedReason: 'demo account unavailable' });
+});
+
+test('replay: a follow-up that asked again and then failed leaves the new question, not both', async () => {
+  const { open, entries } = await approveTruncated(async ({ onApprovalRequest }) => {
+    await onApprovalRequest({ id: 'q-2', toolName: 'Bash', displayName: 'Bash', input: { command: 'x'.repeat(1024 * 1024) } });
+    throw new Error('demo disk full');
+  });
+  expect(open).toEqual(['q-2']);
+  expect(entries.find((e) => e.requestId === 'q-1')).toMatchObject({ status: 'decided', decision: { behavior: 'allow' } });
 });
 
 /**

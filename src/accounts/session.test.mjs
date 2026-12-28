@@ -278,6 +278,18 @@ describe('bindFollowUpSession', () => {
     expect(chooseSession({ dataDir: otherDir, env, envFile: null, loginOrg: null }).env).toBeNull();
   });
 
+  it('that token is not the one of the same id either once accounts.json names another organization', () => {
+    const accounts = (org) => fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'demo', org, tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN' }] }));
+    const envFile = path.join(dataDir, 'demo.env');
+    fs.writeFileSync(envFile, 'CLAUDE_CODE_OAUTH_TOKEN=other-secret\n');
+    accounts('aaaa1111');
+    const { env } = chooseSession({ dataDir, env: { CLAUDE_CODE_OAUTH_TOKEN: 'demo-secret' }, envFile: null, loginOrg: null });
+    accounts('aaaa');
+    expect(chooseSession({ dataDir, env, envFile, loginOrg: null }).env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'demo-secret' });
+    accounts('bbbb2222');
+    expect(chooseSession({ dataDir, env, envFile, loginOrg: null }).env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'other-secret' });
+  });
+
   it('the sign-in of the session kaprek was started from does not leak into the next one', () => {
     const base = { KAPREK_ACCOUNT: 'other', KAPREK_ACCOUNT_IDENTITY: '{"kind":"login","org":"bbbb2222-0000"}' };
     fs.unlinkSync(accountsPath(dataDir));

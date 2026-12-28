@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildResumeArgs, buildResumeStart, buildClaudeCommand, buildCodexCommand, buildGrokCommand, buildKimiCommand, resumeSession, PATHS, psQuote, buildScript, tabEnv, openTab, SESSION_ENV_MARKERS } from './launch.mjs';
 
-import { bindSessionAccount } from '../accounts/session.mjs';
+import { bindSessionAccount, chooseSession } from '../accounts/session.mjs';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal();
@@ -56,11 +56,23 @@ describe('buildResumeStart', () => {
     expect(r.args).toEqual([expect.stringMatching(/[\\/]bin[\\/]cli\.mjs$/), 'claude', '--dangerously-skip-permissions', '--resume', 'demo-session']);
     expect(fs.existsSync(r.args[0])).toBe(true);
     expect(r.preamble).toContain(`$env:KAPREK_DATA_DIR = ${psQuote(dataDir)}`);
-    // kaprek claude needs the token variables to find the account's token. The
-    // one Claude Code reads holds demo-b's here, and with KAPREK_ACCOUNT gone
-    // nothing in the tab would say so.
-    expect(r.env).toEqual({ PATH: 'x', CLAUDE_TOKEN_DEMO: 't' });
-    expect(r.preamble.find((l) => l.startsWith('if ($env:KAPREK_ACCOUNT)'))).toContain("'Env:CLAUDE_CODE_OAUTH_TOKEN'");
+    // kaprek claude needs the token variables to find the account's token, and
+    // KAPREK_ACCOUNT to know whose the one Claude Code reads is.
+    expect(r.env).toEqual({
+      PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDE_TOKEN_DEMO: 't', KAPREK_ACCOUNT: 'demo-b', KAPREK_ACCOUNT_IDENTITY: '{"kind":"token"}',
+    });
+    const route = r.preamble.find((l) => l.startsWith('if ($env:KAPREK_ACCOUNT)'));
+    expect(route).toContain("'Env:ANTHROPIC_BASE_URL'");
+    expect(route).not.toMatch(/OAUTH_TOKEN|Env:KAPREK/);
+  });
+
+  it.each([['demo-a', 'o'], ['demo-b', 'own']])('resumed from a session on %s, a noted one of demo-a runs on the token %s', (from, token) => {
+    fs.writeFileSync(path.join(dataDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN' }] }));
+    const envFile = path.join(dataDir, 'demo.env');
+    fs.writeFileSync(envFile, 'CLAUDE_CODE_OAUTH_TOKEN=own\n');
+    bindSessionAccount(dataDir, session.id, 'demo-a', { kind: 'token' });
+    const { env } = buildResumeStart(session, { dataDir, env: { ...inherited, KAPREK_ACCOUNT: from } });
+    expect(chooseSession({ dataDir, env, envFile, loginOrg: null, sessionId: session.id }).env).toMatchObject({ KAPREK_ACCOUNT: 'demo-a', CLAUDE_CODE_OAUTH_TOKEN: token });
   });
 
   it('leaves a noted session the setup token of a process no kaprek session started', () => {
@@ -86,7 +98,9 @@ describe('buildResumeStart', () => {
     const r = buildResumeStart(session, { dataDir, env });
     expect(r.env).toEqual({ PATH: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_BASE_URL: 'https://proxy.example' });
     // Only a tab that turns out to be inside a kaprek session drops the token.
-    expect(r.preamble.filter((l) => !l.startsWith('if ($env:KAPREK_ACCOUNT)')).join('\n')).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    const [always, inside] = r.preamble;
+    expect(always).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(inside).toMatch(/^if \(\$env:KAPREK_ACCOUNT\).*'Env:CLAUDE_CODE_OAUTH_TOKEN'/);
   });
 
   it('gives the other engines no Claude credential', () => {
