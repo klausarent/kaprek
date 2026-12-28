@@ -33,7 +33,8 @@ dropped both in 0.11.0. Viewing transcripts needs no sign-in.
   (`cmd /c …`, `sh -c …`), and a request that writes a session id into the name
   of an extra argument (`extraArgs: {"resume=<id>": null}`) or a switch into its
   value (`{"verbose": "--resume=<id>"}`), which claude-agent-acp up to 0.59 handed
-  on as a switch of its own.
+  on as a switch of its own. A switch in `executableArgs` that continues a session
+  is refused too.
 - `kaprek accounts exec` no longer starts the command on the `/login` when every
   account is full (exit 4) or none is usable (exit 5).
 - An ACP client that loads a session of another account gets an error for that
@@ -69,6 +70,14 @@ the account is free again. New sessions and those already open go on.
 New:
 
 - `kaprek --version` (`-v`) prints the installed version.
+- `kaprek update --help` (`-h`) prints the help. It used to look for a newer
+  version and install it.
+- An archive for transcripts Claude Code deletes, unfinished and off. With
+  `{"enabled": true}` in `retention.json` in kaprek's data folder, "Build index"
+  first copies every transcript to `preserved/` there, so a deleted session can
+  still be found by search. The copy keeps the whole text; only secrets kaprek
+  recognizes by their pattern are blacked out. The thread view cannot open an
+  archived session yet.
 - `kaprek doctor` checks the proxy route: it fails when Claude Code is routed to a
   local kaprek proxy that is not running or listens on another port, and warns
   when the proxy does not start at login.
@@ -86,6 +95,9 @@ Changed:
   `CLAUDE_CODE_OAUTH_TOKEN`, none of the token variables from `accounts.json`.
 - `--dir` refuses an empty value and one that starts with `--`. It used to take
   the next flag for a path.
+- `kaprek update` refuses arguments it does not know or that contradict each
+  other, with exit 1, before it asks the npm registry. It used to ignore them
+  and update.
 - The browser UI runs on React 19.
 
 Fixed:
@@ -96,6 +108,12 @@ Fixed:
   before it got to ask.
 - `kaprek doctor` says so when the Claude Code settings cannot be read. It used to
   report that no hooks were installed.
+- After an update, `kaprek update` names the right steps for an instance that is
+  still running: `kaprek stop`, then `kaprek`.
+- On Windows, `kaprek claude`, `kaprek accounts --probe` and the Grok peer find a
+  CLI installed through npm (`claude.cmd`, `grok.cmd`) when the search path is
+  spelled `Path`, as it is in PowerShell. They used to fail, `kaprek claude` with
+  `spawn claude ENOENT`.
 - Council consultations that start in the same millisecond are listed newest
   first.
 - Every measurement of an account runs in its own new, empty directory. Before,
