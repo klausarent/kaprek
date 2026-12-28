@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { parseArgs } from '../src/cli/args.mjs';
 import { startServer } from '../src/server/server.mjs';
 import { encodeQr, qrToText } from '../src/server/qr.mjs';
-import { fallbackAdvice, installKind, latestVersion, runInstall, updatePlan, askRunningInstance, gitStatusDirty, runningInstanceNotice } from '../src/cli/update.mjs';
+import { fallbackAdvice, installKind, latestVersion, parseUpdateArgs, runInstall, updatePlan, UPDATE_USAGE, askRunningInstance, gitStatusDirty, runningInstanceNotice } from '../src/cli/update.mjs';
 import * as autostart from '../src/cli/autostart.mjs';
 import { install as installHook, uninstall as uninstallHook, status as hookStatus } from '../src/cli/hooks.mjs';
 import { ensureAppDir, getAppDir } from '../src/lib/appdir.mjs';
@@ -253,7 +253,20 @@ function runHooksCommand(args) {
  * a broken install.
  */
 async function runUpdateCommand(args) {
-  const checkOnly = args.includes('--check');
+  const classified = parseUpdateArgs(args);
+  if (classified.mode === 'help') {
+    console.log(UPDATE_USAGE);
+    return;
+  }
+  if (classified.mode === 'error') {
+    console.error(classified.message);
+    console.error('');
+    console.error(UPDATE_USAGE);
+    process.exitCode = 1;
+    return;
+  }
+
+  const checkOnly = classified.mode === 'check';
   const packageRoot = PACKAGE_ROOT;
   const current = installedVersion();
   const kind = installKind(packageRoot);

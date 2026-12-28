@@ -1,6 +1,6 @@
 import { describe, test, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { FALLBACK_COMMAND, compareVersions, fallbackAdvice, gitStatusDirty, installKind, askRunningInstance, latestVersion, runInstall, runningInstanceNotice, updatePlan } from './update.mjs';
+import { FALLBACK_COMMAND, compareVersions, fallbackAdvice, gitStatusDirty, installKind, askRunningInstance, latestVersion, parseUpdateArgs, runInstall, runningInstanceNotice, updatePlan, UPDATE_USAGE } from './update.mjs';
 
 describe('installKind', () => {
   test('npx has nothing installed to update', () => {
@@ -80,6 +80,43 @@ describe('updatePlan', () => {
     const plan = updatePlan({ kind: 'local', current: '0.4.0', latest: '0.5.0' });
     expect(plan.action).toBe('none');
     expect(plan.message).toMatch(/npm i kaprek@latest/);
+  });
+});
+
+describe('parseUpdateArgs', () => {
+  test('no arguments is the update path', () => {
+    expect(parseUpdateArgs([])).toEqual({ mode: 'update', args: [] });
+  });
+
+  test('--check alone is the check path', () => {
+    expect(parseUpdateArgs(['--check'])).toEqual({ mode: 'check', args: [] });
+  });
+
+  test('--help or -h alone is the help path', () => {
+    expect(parseUpdateArgs(['--help'])).toEqual({ mode: 'help', args: [] });
+    expect(parseUpdateArgs(['-h'])).toEqual({ mode: 'help', args: [] });
+  });
+
+  test('a typo like --chek is an error', () => {
+    expect(parseUpdateArgs(['--chek'])).toEqual({ mode: 'error', message: 'Unknown update argument: --chek' });
+  });
+
+  test('a positional is an error', () => {
+    expect(parseUpdateArgs(['foo'])).toEqual({ mode: 'error', message: 'Unknown update argument: foo' });
+  });
+
+  test('mixing known flags is an error', () => {
+    expect(parseUpdateArgs(['--check', '--help'])).toEqual({ mode: 'error', message: 'Cannot combine --check with --help' });
+  });
+
+  test('combining --help and -h is an error', () => {
+    expect(parseUpdateArgs(['--help', '-h'])).toEqual({ mode: 'error', message: 'Cannot combine --help with -h' });
+    expect(parseUpdateArgs(['-h', '--help'])).toEqual({ mode: 'error', message: 'Cannot combine --help with -h' });
+  });
+
+  test('duplicating a known flag is an error', () => {
+    expect(parseUpdateArgs(['--help', '--help'])).toEqual({ mode: 'error', message: 'Duplicate --help argument' });
+    expect(parseUpdateArgs(['--check', '--check'])).toEqual({ mode: 'error', message: 'Duplicate --check argument' });
   });
 });
 
@@ -220,18 +257,25 @@ describe('runningInstanceNotice', () => {
 
   test('different version: one sentence with both versions and the restart note', () => {
     const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true, version: '1.2.3' } });
-    expect(notice).toBe('Installiert 1.3.0, läuft noch 1.2.3 — der laufende Server startet beim nächsten kaprek stop neu.');
+    expect(notice).toBe('Installed 1.3.0, running 1.2.3. Run kaprek stop first, then run kaprek to start it again.');
   });
 
-  test('no version field: the unknown variant, for a holder older than this logic', () => {
+  test('no version field: the unknown variant', () => {
     const notice = runningInstanceNotice({ installed: '1.3.0', running: { running: true } });
-    expect(notice).toMatch(/Läuft Version: unbekannt \(älter als diese Update-Meldung\)/);
-    expect(notice).toMatch(/kaprek stop/);
+    expect(notice).toBe('Installed 1.3.0, running version unknown. Run kaprek stop first, then run kaprek to start it again.');
+  });
+
+  test('installed older than running: not an error, still stop first', () => {
+    const notice = runningInstanceNotice({ installed: '1.0.0', running: { running: true, version: '2.0.0' } });
+    expect(notice).toBe('Installed 1.0.0, running 2.0.0. Run kaprek stop first, then run kaprek to start it again.');
+    expect(notice).not.toMatch(/older/);
+    expect(notice).not.toMatch(/outdated/);
   });
 
   test('no instance running: no sentence at all', () => {
     expect(runningInstanceNotice({ installed: '1.3.0', running: { running: false } })).toBeNull();
     expect(runningInstanceNotice({ installed: '1.3.0', running: undefined })).toBeNull();
+    expect(runningInstanceNotice({ installed: '1.3.0', running: null })).toBeNull();
   });
 });
 

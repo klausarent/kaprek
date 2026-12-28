@@ -1,6 +1,6 @@
-// Smoke tests for the CLI entrypoint (bin/cli.mjs), run as real child
+﻿// Smoke tests for the CLI entrypoint (bin/cli.mjs), run as real child
 // processes. Run: npx vitest run src/cli/cli.test.mjs
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, describe } from 'vitest';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -8,13 +8,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { getPackageName } from '../lib/appdir.mjs';
+import { parseUpdateArgs, UPDATE_USAGE } from './update.mjs';
 import { acquireInstanceLock } from '../lib/instance-lock.mjs';
 import { ensureInstanceToken, TOKEN_HEADER } from '../server/token.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = path.join(__dirname, '..', '..', 'bin', 'cli.mjs');
 // Points the spawned CLI's data dir at a temp directory (see
-// src/lib/appdir.mjs) — a test must never write into the real app dir, and
+// src/lib/appdir.mjs) â€” a test must never write into the real app dir, and
 // this is also how the test gets at the child's instance token.
 const DATA_DIR_ENV = `${getPackageName().toUpperCase().replace(/-/g, '_')}_DATA_DIR`;
 
@@ -103,6 +104,33 @@ test('--help prints usage (including --no-redact) and exits 0', async () => {
   expect(stdout).toContain('--dir');
 });
 
+test('update --help prints Update usage and exits 0', async () => {
+  const child = runCli(['update', '--help']);
+  const { code, stdout } = await collectRun(child);
+  expect(code).toBe(0);
+  expect(stdout).toContain('kaprek update');
+  expect(stdout).toContain('--check');
+  expect(stdout).not.toContain('Asking the npm registry');
+});
+
+test('update -h prints Update usage and exits 0', async () => {
+  const child = runCli(['update', '-h']);
+  const { code, stdout } = await collectRun(child);
+  expect(code).toBe(0);
+  expect(stdout).toContain('kaprek update');
+  expect(stdout).toContain('--check');
+});
+
+test('update --chek exits 1, prints English error + usage, never the registry', async () => {
+  const child = runCli(['update', '--chek']);
+  const { code, stdout, stderr } = await collectRun(child);
+  expect(code).toBe(1);
+  const out = stdout + stderr;
+  expect(out).toContain('Unknown update argument');
+  expect(out).toContain('kaprek update');
+  expect(out).not.toContain('Asking the npm registry');
+});
+
 test('an invalid --dir value exits 1 and prints the parser error', async () => {
   const child = runCli(['--dir', '--no-open']);
   const { code, stderr } = await collectRun(child);
@@ -161,7 +189,7 @@ test('a failed startServer() releases the instance lock instead of leaving the p
   // Occupies every port startWithPortRetry() would try (MAX_PORT_ATTEMPTS in
   // bin/cli.mjs is 10; a wider range here so this test does not depend on
   // that exact value) so startServer() is guaranteed to exhaust its retries
-  // and throw — the failure path this test is actually about.
+  // and throw â€” the failure path this test is actually about.
   const blockers = [];
   for (let i = 0; i <= 20; i += 1) {
     const blocker = net.createServer();
@@ -185,7 +213,7 @@ test('a failed startServer() releases the instance lock instead of leaving the p
     //
     // The re-acquire below deliberately claims less than it looks like. The
     // child is already gone by the time collectRun() resolves, and the OS
-    // frees its handle with it — this suite proves that separately ("a pipe
+    // frees its handle with it â€” this suite proves that separately ("a pipe
     // name is free again the moment its holder is SIGKILLed"). So this cannot
     // detect a failure path that forgets to close the handle; after a process
     // exit nothing can. It is an end-to-end check that a dead failed start
@@ -265,3 +293,139 @@ test('hooks install from an npx cache copy warns once on stderr and still instal
   const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
   expect(Object.keys(settings.hooks).sort()).toEqual(['SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
 }, 120_000);
+
+/** Extracts `async function runUpdateCommand(args) {...}` source by matching braces. */
+function extractRunUpdateCommand(source) {
+  const start = source.indexOf('async function runUpdateCommand(args) {');
+  if (start === -1) throw new Error('runUpdateCommand not found');
+  let depth = 0;
+  let i = start;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+    i += 1;
+  }
+  throw new Error('could not close runUpdateCommand');
+}
+
+/** Runs `runUpdateCommand` from bin/cli.mjs source against counted stubs. */
+function countRunUpdateCommandCalls(args, rootDir) {
+  const binSource = fs.readFileSync(path.join(rootDir, 'bin', 'cli.mjs'), 'utf8');
+  const fnSource = extractRunUpdateCommand(binSource);
+
+  const calls = { installedVersion: [], installKind: [], latestVersion: [], gitStatusDirty: [], updatePlan: [], runInstall: [], askRunningInstance: [], runningInstanceNotice: [] };
+
+  const sandbox = {
+    parseUpdateArgs,
+    UPDATE_USAGE,
+    PACKAGE_ROOT: '/pkg',
+    installedVersion: () => { calls.installedVersion.push(1); return '1.0.0'; },
+    installKind: () => { calls.installKind.push(1); return 'global'; },
+    latestVersion: () => { calls.latestVersion.push(1); return Promise.resolve('2.0.0'); },
+    fallbackAdvice: () => '',
+    gitStatusDirty: () => { calls.gitStatusDirty.push(1); return false; },
+    updatePlan: ({ kind, current, latest, repoDirty }) => {
+      calls.updatePlan.push({ kind, current, latest, repoDirty });
+      if (kind === 'global') return { action: 'install', command: ['npm', 'install', '-g', 'kaprek@latest'], message: `${latest} is out (you are running ${current}). Installing it globally.` };
+      return { action: 'none', message: `${latest} is out (you are running ${current}).` };
+    },
+    runInstall: () => { calls.runInstall.push(1); return 0; },
+    askRunningInstance: () => { calls.askRunningInstance.push(1); return { running: true, version: '2.0.0' }; },
+    runningInstanceNotice: () => { calls.runningInstanceNotice.push(1); return null; },
+    getAppDir: () => '/appdir',
+    console,
+    process: { exitCode: 0 },
+  };
+  const wrapper = new Function(
+    ...Object.keys(sandbox),
+    `${fnSource}\nreturn runUpdateCommand;`
+  );
+  const runUpdateCommand = wrapper(...Object.values(sandbox));
+
+  return { runUpdateCommand, calls };
+}
+
+describe('runUpdateCommand call counting (spec point 5)', () => {
+  const rootDir = path.join(__dirname, '..', '..');
+
+  test('--help: zero calls of installedVersion, installKind, latestVersion, gitStatusDirty, runInstall, askRunningInstance', async () => {
+    const { runUpdateCommand, calls } = countRunUpdateCommandCalls(['--help'], rootDir);
+    const { parseUpdateArgs } = require('./update.mjs');
+    const parsed = parseUpdateArgs(['--help']);
+    expect(parsed.mode).toBe('help');
+    await runUpdateCommand(['--help']);
+    expect(calls.installedVersion).toHaveLength(0);
+    expect(calls.installKind).toHaveLength(0);
+    expect(calls.latestVersion).toHaveLength(0);
+    expect(calls.gitStatusDirty).toHaveLength(0);
+    expect(calls.runInstall).toHaveLength(0);
+    expect(calls.askRunningInstance).toHaveLength(0);
+  });
+
+  test('-h: zero calls of all side-effecting functions', async () => {
+    const { runUpdateCommand, calls } = countRunUpdateCommandCalls(['-h'], rootDir);
+    await runUpdateCommand(['-h']);
+    expect(calls.installedVersion).toHaveLength(0);
+    expect(calls.installKind).toHaveLength(0);
+    expect(calls.latestVersion).toHaveLength(0);
+    expect(calls.gitStatusDirty).toHaveLength(0);
+    expect(calls.runInstall).toHaveLength(0);
+    expect(calls.askRunningInstance).toHaveLength(0);
+  });
+
+  test('--chek: zero calls of all side-effecting functions', async () => {
+    const { runUpdateCommand, calls } = countRunUpdateCommandCalls(['--chek'], rootDir);
+    await runUpdateCommand(['--chek']);
+    expect(calls.installedVersion).toHaveLength(0);
+    expect(calls.installKind).toHaveLength(0);
+    expect(calls.latestVersion).toHaveLength(0);
+    expect(calls.gitStatusDirty).toHaveLength(0);
+    expect(calls.runInstall).toHaveLength(0);
+    expect(calls.askRunningInstance).toHaveLength(0);
+  });
+
+  test('--check --help: zero calls of all side-effecting functions', async () => {
+    const { runUpdateCommand, calls } = countRunUpdateCommandCalls(['--check', '--help'], rootDir);
+    await runUpdateCommand(['--check', '--help']);
+    expect(calls.installedVersion).toHaveLength(0);
+    expect(calls.installKind).toHaveLength(0);
+    expect(calls.latestVersion).toHaveLength(0);
+    expect(calls.gitStatusDirty).toHaveLength(0);
+    expect(calls.runInstall).toHaveLength(0);
+    expect(calls.askRunningInstance).toHaveLength(0);
+  });
+
+  test('--help -h: zero calls of all side-effecting functions', async () => {
+    const { runUpdateCommand, calls } = countRunUpdateCommandCalls(['--help', '-h'], rootDir);
+    await runUpdateCommand(['--help', '-h']);
+    expect(calls.installedVersion).toHaveLength(0);
+    expect(calls.installKind).toHaveLength(0);
+    expect(calls.latestVersion).toHaveLength(0);
+    expect(calls.gitStatusDirty).toHaveLength(0);
+    expect(calls.runInstall).toHaveLength(0);
+    expect(calls.askRunningInstance).toHaveLength(0);
+  });
+
+  test('synthetic older global copy: without args exactly one runInstall', async () => {
+    const { runUpdateCommand, calls } = countRunUpdateCommandCalls([], rootDir);
+    await runUpdateCommand([]);
+    expect(calls.runInstall).toHaveLength(1);
+    expect(calls.latestVersion).toHaveLength(1);
+    expect(calls.installedVersion).toHaveLength(1);
+    expect(calls.installKind).toHaveLength(1);
+  });
+
+  test('synthetic older global copy: with --check no runInstall', async () => {
+    const { runUpdateCommand, calls } = countRunUpdateCommandCalls(['--check'], rootDir);
+    await runUpdateCommand(['--check']);
+    expect(calls.runInstall).toHaveLength(0);
+    expect(calls.latestVersion).toHaveLength(1);
+    expect(calls.updatePlan).toHaveLength(1);
+    expect(calls.updatePlan[0].kind).toBe('global');
+  });
+});
+
