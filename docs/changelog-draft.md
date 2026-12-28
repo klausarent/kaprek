@@ -15,16 +15,13 @@ with `/login` before you chat in kaprek.
 - After `/clear` and `/branch`, the SessionStart hook notes the account for the
   new session id. It needs `kaprek hooks install`, and Claude Code 2.1.214 or
   later for `/branch`.
+- `kaprek claude` refuses whatever continues a session without naming it by its
+  id: `--continue`, `--fork-session`, `--from-pr`, `--teleport`, `--cloud` and
+  `--resume` without an id. Run plain `claude` for those.
 - `kaprek accounts exec` refuses a request that writes a session id into the
   name of an extra argument (`extraArgs: {"resume=<id>": null}`).
 
 ## If you have no `accounts.json`
 
 Your sessions run on the `/login` as before, and kaprek writes no account notes.
-
-## If you use `kaprek claude`
-
-With and without an `accounts.json`, it refuses whatever continues a session
-without naming it by its id: `--continue`, `--fork-session`, `--from-pr`,
-`--teleport`, `--cloud` and `--resume` without an id. Run plain `claude` for
-those.
+`kaprek claude` hands every switch on to Claude Code as before.

@@ -778,12 +778,15 @@ Code 2.1.214 or later: older versions report a branch the way they report a
 resumed session. Without the note, `kaprek claude --resume <new id>` refuses,
 and `kaprek resume` opens the session on the `/login`.
 
-`kaprek claude` and `kaprek accounts exec` also refuse whatever continues a
-session without naming it by its id: `--continue`, `--fork-session`,
-`--from-pr`, `--teleport`, `--cloud`, `--resume` without an id, `claude attach`
-and `claude respawn`. Run plain `claude` for those. Sessions from before this
-version, and from before you wrote an `accounts.json`, have no note: open them
-with plain `claude --resume <id>`, and start a new chat in kaprek.
+`kaprek accounts exec`, and with an `accounts.json` also `kaprek claude`, refuse
+whatever continues a session without naming it by its id: `--continue`,
+`--fork-session`, `--from-pr`, `--teleport`, `--cloud`, `--resume` without an
+id, `claude attach` and `claude respawn`. Run plain `claude` for those. Without
+an `accounts.json`, `kaprek claude` hands every switch on as it is.
+
+Sessions from before this version, and from before you wrote an
+`accounts.json`, have no note: open them with plain `claude --resume <id>`, and
+start a new chat in kaprek.
 
 ## Starting and stopping
 

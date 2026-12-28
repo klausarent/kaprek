@@ -135,6 +135,18 @@ describe('without accounts.json', () => {
     expect(fs.readdirSync(notes())).toHaveLength(1);
   });
 
+  it.each([['--continue'], ['-c'], ['-pc'], ['--resume'], ['-r'], ['--resume', id, '--fork-session'], ['--from-pr', '12'], ['--teleport'], ['--cloud', 'demo task'], ['attach', '7c5dcf5d'], ['respawn', '7c5dcf5d']])('hands on %j as it is', async (...args) => {
+    expect(await launchClaude(args, at('aaaa1111-0000'))).toBe(0);
+    expect(spawned.args).toEqual(args);
+    expect(fs.existsSync(notes())).toBe(false);
+  });
+
+  it('still refuses an unnamed continuation when accounts.json is there but broken', async () => {
+    fs.writeFileSync(accountsPath(dataDir), '{');
+    expect(await launchClaude(['--continue'], at('aaaa1111-0000'))).toBe(5);
+    expect(spawned).toBeNull();
+  });
+
   it('does not resume a session of another account', async () => {
     bindSessionAccount(dataDir, id, 'konto2', { kind: 'token' });
     expect(await launchClaude(['--resume', id], at('aaaa1111-0000'))).toBe(5);

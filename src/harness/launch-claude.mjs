@@ -6,12 +6,13 @@
 // inherited one for the /login account), tags the session for the proxy, and
 // hands over the terminal. Ctrl+C belongs to Claude Code while it runs, so
 // this process ignores SIGINT until claude exits.
+import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { resolveCli } from './claude-code.mjs';
 import { chooseSession, bindSessionAccount } from '../accounts/session.mjs';
 import { readContinuation } from '../accounts/continuation.mjs';
-import { defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
+import { accountsPath, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 
 function pct(v) {
   return v === null || v === undefined ? '–' : `${v} %`;
@@ -20,8 +21,9 @@ function pct(v) {
 export async function launchClaude(args, { dataDir, env = process.env, envFile = defaultEnvFile(), loginOrg = loginOrgFrom(), now = Date.now(), spawnFn = nodeSpawn, log = console.error } = {}) {
   // Interactive pickers and --continue choose their target inside Claude.
   // Without its exact ID we cannot establish the original account safely.
+  // Without accounts.json there is only the /login: every switch goes through.
   const { refused, resumeId, newId } = readContinuation(args.slice(0, args.indexOf('--') < 0 ? args.length : args.indexOf('--')));
-  if (refused) {
+  if (refused && fs.existsSync(accountsPath(dataDir))) {
     log('kaprek: Fortsetzung ohne eindeutige Konto-Zuordnung verweigert. `--resume <session-id>` verwenden.');
     return 5;
   }
