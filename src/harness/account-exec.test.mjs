@@ -233,6 +233,68 @@ describe('kaprek accounts exec', () => {
     expect(answers()).toEqual([{ jsonrpc: '2.0', id: 4, error: { code: -32603, message: expect.stringContaining('kaprek:') } }]);
   });
 
+  // The ACP SDK (dist/core/stream.js) reads a line as decode(bytes).trim().
+  it.each([['a no-break space', '\u00a0'], ['a byte order mark', '\ufeff'], ['both and an ideographic space', '\ufeff\u00a0\u3000']])('checks a request behind %s like any other', async (_, blank) => {
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    const load = (id, sessionId) => `${blank}{"jsonrpc":"2.0","id":${id},"method":"session/load","params":{"sessionId":"${sessionId}"}}\n`;
+    await run(async (child) => {
+      stdin.write(load(1, 'demo-foreign') + load(2, 'unknown') + load(3, 'demo-own'));
+      stdin.write(`${blank}{"jsonrpc":"2.0","id":4,"method":"session/new","params":{}}${blank}\n`);
+      await tick();
+      child.stdout.write('{"jsonrpc":"2.0","id":4,"result":{"sessionId":"demo-new"}}\n');
+      await tick();
+      finish(child);
+    });
+    expect(spawned.input).toBe(`${load(3, 'demo-own')}${blank}{"jsonrpc":"2.0","id":4,"method":"session/new","params":{}}${blank}\n`);
+    expect(answers().filter((a) => a.error).map((a) => a.id)).toEqual([1, 2]);
+    expect(sessionAccount(dataDir, 'demo-new')).toBe('konto2');
+  });
+
+  const load = '{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"demo-foreign"}}';
+  it.each([
+    ['a control character in front', `\u0085${load}`],
+    ['a zero-width space in front', `\u200b${load}`],
+    ['a comma too many', load.replace('}}', '},}')],
+    ['its end missing', load.slice(0, -1)],
+    ['escaped letters and slashes', `${load.replace('method', 'm\\u0065thod').replace('session/', 'session\\/')},`],
+    ['a carriage return as the end of the line before', `{"jsonrpc":"2.0","method":"initialized"}\r${load}`],
+    ['text and a carriage return before it', `ok\r${load}`],
+    ['another request before it', `[]${load}`],
+  ])('refuses a session request it cannot read: %s', async (_, line) => {
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
+    const next = '{"jsonrpc":"2.0","id":2,"method":"session/list"}\n';
+    const code = await run(async (child) => {
+      stdin.write(`${line}\n${next}`);
+      await tick();
+      expect(child.killedWith).toBeUndefined();
+      finish(child);
+    });
+    expect(code).toBe(0);
+    expect(spawned.input).toBe(next);
+    // JSON-RPC 2.0: null when the id of a request cannot be told.
+    expect(answers()).toEqual([{ jsonrpc: '2.0', id: null, error: { code: -32603, message: expect.stringContaining('unreadable') } }]);
+  });
+
+  it('hands on text that is no request, even when it quotes one', async () => {
+    const text = [
+      'Explain what {"method":"session/load"} does.',
+      '  "method": "session/load",',
+      '{ "scripts": {',
+      '[x] done',
+      '\ufeffA prompt from a file with a byte order mark',
+      '',
+      'last line without its end',
+    ].join('\r\n');
+    await run(async (child) => {
+      stdin.end(text);
+      await new Promise((r) => child.stdin.on('end', r));
+      finish(child);
+    });
+    expect(spawned.input).toBe(text);
+    expect(out).toBe('');
+  });
+
   // claude-agent-acp 0.73 hands params._meta.claudeCode.options to Claude Code:
   // `resume` there makes a session/new go on with an old session.
   it('a session/new that resumes through _meta needs a session of this account', async () => {
@@ -500,6 +562,21 @@ describe('kaprek accounts exec', () => {
     expect(answers().map((a) => a.error.message)).toEqual([expect.stringMatching(/too large to check/), expect.stringMatching(/too large to check/)]);
   });
 
+  it('reads the head of a line beyond the buffer limit behind a byte order mark too', async () => {
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
+    const pad = 'B'.repeat(4096);
+    const prompt = (id, sessionId, blank) => `${blank}{"jsonrpc":"2.0","id":${id},"method":"session/prompt","params":{"sessionId":"${sessionId}","prompt":[{"type":"text","text":"${pad}"}]}}\n`;
+    const text = `Explain {"method":"session/load"}: ${pad}\n`;
+    await run(async (child) => {
+      for (const l of [prompt(1, 'demo-own', '\ufeff'), prompt(2, 'demo-foreign', '\ufeff'), prompt(3, 'demo-foreign', '\u0085'), text]) for (let i = 0; i < l.length; i += 1000) stdin.write(l.slice(i, i + 1000));
+      await tick();
+      finish(child);
+    }, { lineLimit: 1024 });
+    expect(spawned.input).toBe(prompt(1, 'demo-own', '\ufeff') + text);
+    expect(answers().map((a) => a.id)).toEqual([2, null]);
+  });
+
   it('persists the account from an ACP new response before allowing its load', async () => {
     await run((child) => {
       stdin.write('{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}\n');
@@ -603,6 +680,19 @@ describe('kaprek accounts exec', () => {
       }, { lineLimit: 1024 });
       expect(spawned.input).toBe(load(2, 'demo-unnoted'));
       expect(answers().map((a) => a.id)).toEqual([1]);
+    });
+
+    it('refuses it behind a no-break space, and passes what no JSON reader takes for a request', async () => {
+      bindSessionAccount(dataDir, 'demo-other', 'konto2', { kind: 'token' });
+      const load = (id, pad) => `\u00a0{"jsonrpc":"2.0","id":${id},"method":"session/load","params":{"sessionId":"demo-other","_meta":{},"x":"${'B'.repeat(pad)}"}}\n`;
+      const broken = '{"jsonrpc":"2.0","id":3,"method":"session/load","params":{"sessionId":"demo-unnoted"},}\n';
+      await run(async (child) => {
+        for (const l of [load(1, 1), load(2, 4096), broken]) for (let i = 0; i < l.length; i += 1000) stdin.write(l.slice(i, i + 1000));
+        await tick();
+        finish(child);
+      }, { lineLimit: 1024 });
+      expect(spawned.input).toBe(broken);
+      expect(answers().map((a) => a.id)).toEqual([1, 2]);
     });
 
     it('does not take over a token session once accounts.json appears during the run', async () => {

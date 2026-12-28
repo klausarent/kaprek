@@ -781,7 +781,8 @@ set `CLAUDE_CODE_OAUTH_TOKEN` yourself: they keep it, `kaprek claude` does not.
 An ACP client behind `kaprek accounts exec` names its session only after the
 agent has started, and the account is picked at the start. A `session/load`,
 `session/resume` or `session/fork` of a session from another account therefore
-gets an error, and the agent keeps running on the account it has.
+gets an error, and the agent keeps running on the account it has. So does a
+session request that is not valid JSON; other text passes.
 
 `/clear` and `/branch` go on under a new session id, on the same account. The
 [SessionStart hook](#claude-code-hook-optional) notes the account for that id,

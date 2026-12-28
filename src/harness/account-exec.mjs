@@ -243,6 +243,18 @@ function choose({ dataDir, env, envFile, loginOrg, probe, probeFn, now, log, ses
   }
 }
 
+/**
+ * Whether a line JSON.parse cannot read still looks like a request for a
+ * session. Some readers forgive what JSON does not: control characters in
+ * front, a comma too many, a carriage return as the end of a line. Text for
+ * another command (a prompt on stdin) passes: it may quote such a request, but
+ * does not start with one.
+ */
+function looksLikeSessionRequest(text) {
+  return text.split(/[\r\u2028\u2029]/).some((part) => /^[\s\p{Cc}\p{Cf}]*[{[]/u.test(part)
+    && /"method"\s*:\s*"session\//.test(part.replace(/\\(?:u([0-9a-f]{4})|\/)/gi, (_, hex) => (hex ? String.fromCharCode(Number.parseInt(hex, 16)) : '/'))));
+}
+
 const SHELLS = new Set(['cmd', 'powershell', 'pwsh', 'sh', 'bash', 'dash', 'zsh', 'fish', 'wsl']);
 // Started without a shell, these get every argument as it is: words inside a
 // prompt cannot become flags.
@@ -397,9 +409,13 @@ export async function execWithAccount(command, args, {
     const relayInput = (line) => {
       if (settled) return;
       let msg;
-      try { msg = JSON.parse(line); } catch { /* Non-ACP command input. */ }
+      // The ACP SDK trims a line before it reads it, which takes off a no-break
+      // space or a byte order mark. JSON.parse alone stumbles over both, and the
+      // agent would run a request nobody checked.
+      try { msg = JSON.parse(line.trim()); } catch { /* Non-ACP command input. */ }
       const batch = Array.isArray(msg) ? msg : [msg];
       try {
+        if (msg === undefined && strict() && looksLikeSessionRequest(line)) throw new Error('ACP session request unreadable');
         const news = batch.filter((m) => m && typeof m === 'object' && check(m.method, m.params?.sessionId, m.params?._meta));
         // Only now: a batch is refused as a whole.
         for (const m of news) newRequests.add(m.id);
@@ -418,7 +434,7 @@ export async function execWithAccount(command, args, {
         if (!strict()) {
           // What cannot be read passes; a session named in it is looked up
           // like in a short request.
-          const { fields } = scanHead(input);
+          const { fields } = scanHead(head);
           const named = fields.get('params.sessionId');
           if (fields.has('id')) id = fields.get('id');
           if (typeof named === 'string') check(fields.get('method'), named);
@@ -426,8 +442,9 @@ export async function execWithAccount(command, args, {
           if (head.startsWith('[')) throw new Error('ACP batch too large to check');
           // Nothing but blanks so far: a request may still follow.
           if (!head) throw new Error('ACP request too large to check');
+          if (looksLikeSessionRequest(head)) throw new Error('ACP session request unreadable');
         } else {
-          const f = scanHead(input);
+          const f = scanHead(head);
           if (f.duplicate) throw new Error('ACP request ambiguous');
           if (f.fields.has('id')) id = f.fields.get('id');
           if (!f.fields.has('method')) throw new Error('ACP request too large to check');
