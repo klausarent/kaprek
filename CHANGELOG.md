@@ -1,0 +1,96 @@
+# Changelog
+
+## 0.12.0
+
+### If you sign in with an API key
+
+No turn kaprek starts and no session it reopens inherits `ANTHROPIC_API_KEY` or
+`ANTHROPIC_AUTH_TOKEN` any more. Claude Code prefers them over your login, so a
+key left in the shell was billed for every turn. If you only use an API key or a
+gateway token, sign in with `/login` before you chat in kaprek. There is no
+switch to keep the key. `kaprek claude` and the tabs of a handover already
+dropped both in 0.11.0. Viewing transcripts needs no sign-in.
+
+### If you have an `accounts.json`
+
+- A Claude session stays on the account it started on: the next turn in the same
+  chat, `kaprek claude --resume <id>`, `kaprek accounts exec` and `kaprek resume`
+  go on there. They refuse and say why when that account is full, its token is
+  missing, or the machine is logged in to another organization.
+- Sessions from before this version have no note. Open them with plain
+  `claude --resume <id>`.
+- After `/clear` and `/branch`, the SessionStart hook notes the account for the
+  new session id. It needs `kaprek hooks install`, and Claude Code 2.1.214 or
+  later for `/branch`.
+- `kaprek claude` refuses whatever continues a session without naming it by its
+  id: `--continue`, `--fork-session`, `--from-pr`, `--teleport`, `--cloud`,
+  `claude attach`, `claude respawn` and `--resume` without an id. Run plain
+  `claude` for those.
+- `kaprek accounts exec` refuses the same, a shell command line it cannot read
+  (`cmd /c …`, `sh -c …`), and a request that writes a session id into the name
+  of an extra argument (`extraArgs: {"resume=<id>": null}`).
+- `kaprek accounts exec` no longer starts the command on the `/login` when every
+  account is full (exit 4) or none is usable (exit 5).
+- An ACP client that loads a session of another account gets an error for that
+  request. The agent stays on the account it was started with. A session request
+  behind a byte order mark or a no-break space is checked like any other, and one
+  that is not valid JSON gets an error.
+- While `accounts.json` cannot be read or names no valid account, no chat turn,
+  `kaprek claude` or `kaprek accounts exec` starts. `kaprek accounts` says so.
+- `kaprek accounts` names every entry it leaves out with the reason, a misspelled
+  `org` for example.
+- Give token accounts their `org` in `accounts.json`. Without it kaprek cannot
+  tell when the variable holds another subscription's token. Once sessions are
+  noted with an `org`, leave it in: without it they are refused.
+- The Claude peer of the council runs on one of your accounts. With no room left
+  on any of them it reports that and does not answer.
+- A tab kaprek reopens no longer carries the account of the session kaprek itself
+  was started from.
+- `"probeModel"` in `accounts.json` sets the model for measuring an account's
+  windows. The default stays haiku.
+
+### If you have no `accounts.json`
+
+Your sessions run on the `/login` as before, and kaprek writes no account notes.
+`kaprek claude` and `kaprek accounts exec` hand every switch on as before.
+`kaprek accounts exec` now stops with exit 4 when the last reading says the
+`/login` is full, the way `kaprek claude` already did.
+
+### For everyone
+
+New:
+
+- `kaprek --version` (`-v`) prints the installed version.
+- `kaprek doctor` checks the proxy route: it fails when Claude Code is routed to a
+  local kaprek proxy that is not running or listens on another port, and warns
+  when the proxy does not start at login.
+- The README has an Uninstall section and lists the exit codes of
+  `kaprek council`. It now also describes correctly what the proxy changes on a
+  request, what the Stop hook can and cannot stop, and which open questions the
+  SessionStart hook counts.
+- Five walk-throughs in `docs/`: the plan window before a session, transcripts
+  Claude Code deletes, scratchpad files, a silent hook, and standing grants with
+  answers from the phone.
+
+Changed:
+
+- Codex, Grok and GLM get no Claude credentials: no API key, no
+  `CLAUDE_CODE_OAUTH_TOKEN`, none of the token variables from `accounts.json`.
+- `--dir` refuses an empty value and one that starts with `--`. It used to take
+  the next flag for a path.
+- The browser UI runs on React 19.
+
+Fixed:
+
+- The proxy answers 502 to a request with a header Node refuses to send. That
+  request used to end the proxy, and every session behind it.
+- An action you approved for a trigger goes back to the inbox when its turn fails
+  before it got to ask.
+- `kaprek doctor` says so when the Claude Code settings cannot be read. It used to
+  report that no hooks were installed.
+- Council consultations that start in the same millisecond are listed newest
+  first.
+- Every measurement of an account runs in its own new, empty directory. Before,
+  all of them shared one fixed directory in the temp folder.
+- The SessionStart hook speaks of "your memory files". It used to name the author
+  of kaprek.
