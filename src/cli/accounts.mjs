@@ -36,7 +36,8 @@ machines logged in to different accounts. --probe measures stale accounts
 with one tiny haiku turn each before answering. exec starts the command on
 the picked account and files the rate limits and limit failures it reports.
 It starts nothing when every account is full (exit 4), or when no account is
-usable or a session to continue belongs to another one (exit 5).`;
+usable or a session to continue belongs to another one (exit 5). A session an
+ACP client loads once the agent runs gets an error instead.`;
 
 function pct(v) {
   return v === null || v === undefined ? '–' : `${v} %`;

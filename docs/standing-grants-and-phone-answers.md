@@ -29,7 +29,7 @@ An exact grant matches the tool and a salted hash of the raw input, before redac
 
 Start at the terminal. Type `kaprek` to open the running instance in your browser. For a live question in a kaprek chat, its approval dialog shows the proposed tool input. Beside **Allow** is **Always for this form**. Pressing that button allows the current call and requests an exact standing grant from that answer.
 
-The answer and grant creation are separate server steps. A one-use nonce ties the grant to the question you just allowed. If grant creation fails, the current allow still went through. The interface reports that the standing grant failed. A chat outside a mission cannot create one.
+The answer and grant creation are separate server steps. A one-use nonce ties the grant to the question you just allowed. If grant creation fails, the current allow still went through. The dialog closes with the question, so check **Standing grants** in `#/approvals` when it matters: a grant that is not listed there was not created. A chat outside a mission cannot create one.
 
 **Synthetic example:** in the invented `shop-api` mission, a Bash call has the input `{"command":"npm test"}`. You choose **Always for this form** in the kaprek chat dialog. A later call with that same tool and input can use the exact grant. `{"command":"npm test -- --watch"}` differs and cannot use that grant. This example contains no real session or project data.
 
@@ -55,7 +55,7 @@ From the terminal, start kaprek with:
 kaprek --lan
 ```
 
-The terminal prints a QR code for the machine's network address. Scan it with a phone on the same network. The browser opens the approvals inbox, with full-width allow and deny buttons. This answers kaprek's questions; it does not move Claude Code's terminal prompts onto the phone.
+The terminal prints a QR code for the machine's network address. Scan it with a phone on the same network. The browser opens the approvals inbox, with full-width allow and deny buttons. After a restart of kaprek, open the new code in a new tab: a tab that is still open keeps the old token. This answers kaprek's questions; it does not move Claude Code's terminal prompts onto the phone.
 
 In [issue #116743](https://github.com/anthropics/claude-code/issues/116743), opened on 13 December 2026, a report asked for permission prompts to be answerable away from the host terminal. That is a user report about another interface, not evidence that kaprek can answer those prompts.
 
@@ -67,7 +67,7 @@ Without `--lan`, kaprek listens on loopback. The flag adds the machine's network
 
 The QR code carries a separate phone token. Its API allowlist contains `GET /api/approvals` and `POST /api/approvals/<id>`. It can read the inbox and submit an answer to a question. Other routes are refused, including `PUT /api/notify`, which can run a command.
 
-The token cannot start a chat, read a transcript, change a setting, or manage standing grants. It is generated per start, never written to disk, and stops working when kaprek stops. Anyone on that network who has it can answer your questions.
+The token cannot start a chat, read a transcript, change a setting, or create, list or revoke standing grants. One answer does reach a grant: when a question asks whether a grant should act again (see [below](#changed-authority-brings-the-question-back)), allow on the phone confirms that grant and deny ends it. The phone does not mark such a question. The token is generated per start, never written to disk, and stops working when kaprek stops. Anyone on that network who has it can answer your questions.
 
 ## When a grant stops
 
@@ -77,7 +77,7 @@ Open `#/approvals` in the full interface and find **Standing grants**. Revocatio
 
 ### Changed authority brings the question back
 
-A changed hard-denials list or a tightened posture ceiling makes the grant stale. It grants nothing, and kaprek asks again. If the ceiling loosens, the first matching call asks once for reactivation. Allow reconfirms the grant; deny discards it. A changed derivation-rule version also makes a shape grant stale.
+A changed hard-denials list or a tightened posture ceiling makes the grant stale. It grants nothing, and kaprek asks again. If the ceiling loosens, the first matching call asks once for reactivation. Allow reconfirms the grant; deny discards it. That holds for an answer from the phone too. A changed derivation-rule version also makes a shape grant stale.
 
 ### No expiry date
 
@@ -99,4 +99,4 @@ An exact grant covers the same tool and hashed raw input. A shape grant covers i
 
 ### Can the phone token do anything besides answering?
 
-It can read the approval inbox and answer a question. It cannot create a chat, read a transcript, change settings, run a command through the notify route, or manage grants.
+It can read the approval inbox and answer a question. It cannot create a chat, read a transcript, change settings, run a command through the notify route, or create, list or revoke grants. If the question is the one that asks whether a grant should act again, the answer settles that too.

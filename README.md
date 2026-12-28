@@ -730,12 +730,15 @@ Control (Anthropic's limitation for such tokens).
    ```
    `tokenEnv: null` is the machine's `/login` account; `org` (a prefix of its
    organization id) binds it to that login when several machines share the
-   data dir but are logged in to different accounts.
+   data dir but are logged in to different accounts. Give token accounts their
+   `org` too: a token does not say whose it is, so without `org` kaprek cannot
+   tell when the variable starts holding another subscription's token.
 3. `kaprek accounts` shows each account's 5h/7d windows and the next pick;
    `kaprek claude [args]` starts Claude Code on it. kaprek's own chat and
-   trigger turns and the Claude peer of the council pick the same way. codex,
-   grok and every other CLI kaprek starts get none of the token variables
-   named here. Scripts ask `kaprek accounts pick --json`
+   trigger turns and the Claude peer of the council pick the same way. The
+   other agents kaprek runs (codex, grok, GLM) get none of the token variables
+   named here; your own [notify command](#running-it-unattended) keeps the
+   environment kaprek was started with. Scripts ask `kaprek accounts pick --json`
    (the account id and the name of its token variable, never the token).
 
 An account is picked while its 5-hour window is under 90 % and its 7-day
@@ -768,8 +771,17 @@ same chat,
 account. They refuse, and say why, when it is full, when its token is missing,
 or when the machine is logged in to another organization. An account with both
 `org` and `tokenEnv` survives a `/login` to another organization: its sessions
-go on with the token. Without an `accounts.json` there is only the `/login`:
-kaprek notes nothing, and every session runs on it.
+go on with the token. If you take `org` out of `accounts.json` again, sessions
+noted with it are refused until it is back.
+
+Without an `accounts.json` kaprek notes nothing. `kaprek claude` then runs on
+the `/login`. Chat turns and the tabs `kaprek resume` opens do too, unless you
+set `CLAUDE_CODE_OAUTH_TOKEN` yourself: they keep it, `kaprek claude` does not.
+
+An ACP client behind `kaprek accounts exec` names its session only after the
+agent has started, and the account is picked at the start. A `session/load`,
+`session/resume` or `session/fork` of a session from another account therefore
+gets an error, and the agent keeps running on the account it has.
 
 `/clear` and `/branch` go on under a new session id, on the same account. The
 [SessionStart hook](#claude-code-hook-optional) notes the account for that id,
@@ -778,11 +790,17 @@ Code 2.1.214 or later: older versions report a branch the way they report a
 resumed session. Without the note, `kaprek claude --resume <new id>` refuses,
 and `kaprek resume` opens the session on the `/login`.
 
-`kaprek accounts exec`, and with an `accounts.json` also `kaprek claude`, refuse
+With an `accounts.json`, `kaprek accounts exec` and `kaprek claude` refuse
 whatever continues a session without naming it by its id: `--continue`,
 `--fork-session`, `--from-pr`, `--teleport`, `--cloud`, `--resume` without an
 id, `claude attach` and `claude respawn`. Run plain `claude` for those. Without
-an `accounts.json`, `kaprek claude` hands every switch on as it is.
+an `accounts.json`, both hand every switch on as it is. A session you switch to
+with `/resume` inside Claude Code is out of kaprek's sight: it goes on under the
+account the running process has.
+
+An `accounts.json` that cannot be read, or names no valid account, counts as
+there: no chat turn, `kaprek claude` or `kaprek accounts exec` starts until it
+is fixed, and `kaprek accounts` says so.
 
 Sessions from before this version, and from before you wrote an
 `accounts.json`, have no note: open them with plain `claude --resume <id>`, and
