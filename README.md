@@ -798,7 +798,11 @@ With an `accounts.json`, `kaprek accounts exec` and `kaprek claude` refuse
 whatever continues a session without naming it by its id: `--continue`,
 `--fork-session`, `--from-pr`, `--teleport`, `--cloud`, `--resume` without an
 id, `claude attach` and `claude respawn`. Run plain `claude` for those. Without
-an `accounts.json`, both hand every switch on as it is. A session you switch to
+an `accounts.json`, both hand every switch on as it is. Where `claude` is a
+`.cmd` file (an npm install on Windows), cmd.exe splits a prompt into words. With
+an `accounts.json` both then also refuse a prompt that holds such a switch, a
+line break or one of `& | < > ^ % !`: type it inside Claude Code, or point
+`KAPREK_CLAUDE_PATH` at a `claude.exe`. A session you switch to
 with `/resume` inside Claude Code is out of kaprek's sight: it goes on under the
 account the running process has.
 

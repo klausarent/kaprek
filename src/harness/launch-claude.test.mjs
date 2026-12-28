@@ -109,6 +109,64 @@ it('starts on a prompt that only talks about flags', async () => {
   expect(await launchClaude(['-p', '--', '--from-pr'], opts)).toBe(0);
 });
 
+describe('through a .cmd shim, which cmd.exe takes apart word by word', () => {
+  const id = '77777777-7777-4777-8777-777777777777';
+  const opts = (command = 'C:\\demo\\claude.cmd') => ({ dataDir, loginOrg: 'demo-org-a', env: { PATH: '', KAPREK_CLAUDE_PATH: command }, envFile: null, spawnFn: fakeSpawn(), log });
+  const unclear = [
+    ['a switch in the prompt', ['-p', 'erkläre bitte --continue']],
+    ['a short switch in the prompt', ['bash -c ls']],
+    ['another session in the prompt', ['-p', 'weiter mit --resume demo-foreign']],
+    ['a subcommand in one argument', ['attach 7c5dcf5d']],
+    ['a quoted switch', ['-p', 'sag "--continue" dazu']],
+    ['quotes inside a switch', ['--con"tin"ue']],
+    ['quotes that swallow the end of the switches', ['"', '--', '"', '--resume', 'demo-foreign']],
+    ['the same before an unnamed continuation', ['"', '--', '"', '--continue']],
+    ['the same before a new id', ['"', '--', '"', '--session-id', id]],
+    ['a second command', ['-p', 'Müller & Söhne']],
+    ['a variable', ['-p', '100 %PATH% sicher']],
+    ['an escape', ['-p', 'hoch^2']],
+    ['a line break', ['-p', 'eins\nzwei']],
+  ];
+  it.each(unclear)('refuses %s and leaves no note', async (_, args) => {
+    for (const command of ['C:\\demo\\claude.cmd', 'C:\\demo\\Claude.BAT']) expect(await launchClaude(args, opts(command))).toBe(5);
+    expect(spawned).toBeNull();
+    expect(fs.existsSync(path.join(dataDir, 'account-sessions'))).toBe(false);
+    expect(logs.join('\n')).toMatch(/claude\.cmd läuft über cmd\.exe.*KAPREK_CLAUDE_PATH/);
+  });
+
+  it.each(unclear)('claude.exe gets %s as it is', async (_, args) => {
+    expect(await launchClaude(args, opts('C:\\demo\\claude.exe'))).toBe(0);
+    expect(spawned.args.slice(-args.length)).toEqual(args);
+    expect(spawned.opts.shell).toBe(false);
+  });
+
+  it.each([
+    ['blanks and umlauts', ['-p', 'Prüfe die Größe über Nacht']],
+    ['plain quotes', ['-p', 'nenne "Äpfel" und \'Birnen\'']],
+    ['words that only resemble a switch', ['-p', 'der Schalter continue, ein - Strich und attach']],
+    ['switches of their own', ['--model', 'demo-model', '--verbose']],
+    ['a session of its own', ['--session-id', id]],
+  ])('starts on %s', async (_, args) => {
+    expect(await launchClaude(args, opts())).toBe(0);
+    expect(spawned.args.slice(-args.length)).toEqual(args);
+    expect(spawned.opts.shell).toBe(true);
+  });
+
+  it('goes on with a noted session', async () => {
+    bindSessionAccount(dataDir, id, 'konto1', { kind: 'login', org: 'demo-org-a' });
+    expect(await launchClaude(['--resume', id, '-p', 'mach weiter'], opts())).toBe(0);
+    expect(spawned.args).toEqual(['--resume', id, '-p', 'mach weiter']);
+  });
+
+  it('hands everything on without accounts.json', async () => {
+    fs.unlinkSync(accountsPath(dataDir));
+    for (const [, args] of unclear) {
+      expect(await launchClaude(args, opts())).toBe(0);
+      expect(spawned.args).toEqual(args);
+    }
+  });
+});
+
 it('goes on with a session of an org account on its token after a /login elsewhere, and says why it cannot without one', async () => {
   const id = '44444444-4444-4444-8444-444444444444';
   fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1', org: 'aaaa1111', tokenEnv: 'CLAUDE_TOKEN_KONTO1' }] }));

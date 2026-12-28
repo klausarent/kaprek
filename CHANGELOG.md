@@ -25,7 +25,10 @@ dropped both in 0.11.0. Viewing transcripts needs no sign-in.
 - `kaprek claude` refuses whatever continues a session without naming it by its
   id: `--continue`, `--fork-session`, `--from-pr`, `--teleport`, `--cloud`,
   `claude attach`, `claude respawn` and `--resume` without an id. Run plain
-  `claude` for those.
+  `claude` for those. Where `claude` is a `.cmd` file (an npm install on Windows),
+  cmd.exe splits a prompt into words. There it also refuses a prompt that holds
+  such a switch, a line break or one of `& | < > ^ % !`. Type the prompt inside
+  Claude Code, or point `KAPREK_CLAUDE_PATH` at a `claude.exe`.
 - `kaprek accounts exec` refuses the same, a shell command line it cannot read
   (`cmd /c …`, `sh -c …`), and a request that writes a session id into the name
   of an extra argument (`extraArgs: {"resume=<id>": null}`) or a switch into its

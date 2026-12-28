@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { chooseSession, bindSessionAccount, dropSessionBinding, sameIdentity, sessionIdentity } from '../accounts/session.mjs';
-import { readContinuation, mentionsContinuation, shimContinuation } from '../accounts/continuation.mjs';
+import { readContinuation, mentionsContinuation, unclearToShim } from '../accounts/continuation.mjs';
 import { accountsPath, defaultEnvFile, loginOrgFrom } from '../accounts/config.mjs';
 import { readQuotas, writeQuota, isAlive } from '../proxy/store.mjs';
 import { snapshotFromRateLimit } from './probe-account.mjs';
@@ -273,7 +273,7 @@ function isOpaque(command, args) {
   const name = command.split(/[\\/]/).at(-1).replace(/\.exe$/i, '').toLowerCase();
   if (SHELLS.has(name)) return true;
   if (name === 'node' && nodeSwitches(args).some((a) => /^-[^-]*[ep]/.test(a) || /^--(?:eval|print|import|require|loader|experimental-loader)(=|$)/.test(a))) return true;
-  if (/\.(cmd|bat)$/i.test(command)) return args.some((a) => shimContinuation(a) || /[&|<>^%!\r\n]/.test(a));
+  if (/\.(cmd|bat)$/i.test(command)) return unclearToShim(args);
   return !DIRECT.has(name) && args.some(mentionsContinuation);
 }
 
