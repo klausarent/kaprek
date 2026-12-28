@@ -28,7 +28,9 @@ dropped both in 0.11.0. Viewing transcripts needs no sign-in.
   `claude` for those.
 - `kaprek accounts exec` refuses the same, a shell command line it cannot read
   (`cmd /c …`, `sh -c …`), and a request that writes a session id into the name
-  of an extra argument (`extraArgs: {"resume=<id>": null}`).
+  of an extra argument (`extraArgs: {"resume=<id>": null}`) or a switch into its
+  value (`{"verbose": "--resume=<id>"}`), which claude-agent-acp up to 0.59 handed
+  on as a switch of its own.
 - `kaprek accounts exec` no longer starts the command on the `/login` when every
   account is full (exit 4) or none is usable (exit 5).
 - An ACP client that loads a session of another account gets an error for that

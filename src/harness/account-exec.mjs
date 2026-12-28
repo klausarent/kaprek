@@ -398,6 +398,11 @@ export async function execWithAccount(command, args, {
         // An id inside the option name (`"resume=<id>"`) names a session past
         // `options.resume`, the one place checked below.
         if (strict() && (options?.continue || named.refused || named.resumeId || named.newId)) throw new Error('Claude session to continue is not named');
+        // Up to claude-agent-acp 0.59 (Agent SDK 0.3.207) a value reached Claude
+        // Code as an argument of its own: `"verbose": "--resume=<id>"` was a
+        // switch. Later versions write `--verbose=--resume=<id>`, one argument.
+        // A dash and a blank ("- a list item") never made a switch.
+        if (strict() && Object.values(options?.extraArgs ?? {}).some((value) => /^-\S/.test(String(value)))) throw new Error('an extra argument has a switch as its value');
         if (options?.resume != null) requireOwn(options.resume);
       }
       if (method === 'session/new') {

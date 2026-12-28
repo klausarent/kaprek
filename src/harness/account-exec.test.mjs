@@ -404,6 +404,25 @@ describe('kaprek accounts exec', () => {
     expect(answers().map((a) => a.id)).toEqual([1, 2, 3, 4]);
   });
 
+  // claude-agent-acp up to 0.59 hands `--verbose` and the value on as two arguments.
+  it('refuses a switch written into the value of an extra argument, on every request that starts Claude Code', async () => {
+    bindSessionAccount(dataDir, 'demo-own', 'konto2');
+    const request = (id, extraArgs, method = 'session/new') => JSON.stringify({ jsonrpc: '2.0', id, method, params: { sessionId: method === 'session/new' ? undefined : 'demo-own', _meta: { claudeCode: { options: { extraArgs } } } } }) + '\n';
+    const fine = [request(20, { 'append-system-prompt': '- kurz antworten\n- keine Liste' }), request(21, { 'max-turns': 3, verbose: null, model: 'demo-model' }), request(22, { 'append-system-prompt': 'nie --resume=demo-foreign' })];
+    await run(async (child) => {
+      [{ verbose: '--resume=demo-foreign' }, { verbose: '-rdemo-foreign' }, { verbose: '--continue' }, { verbose: '-c' }, { model: 'demo-model', verbose: '--settings=demo.json' }, { verbose: ['--resume=demo-foreign'] }, { verbose: -1 }]
+        .forEach((extraArgs, i) => stdin.write(request(i + 1, extraArgs)));
+      ['session/load', 'session/resume', 'session/fork'].forEach((method, i) => stdin.write(request(i + 8, { verbose: '--resume=demo-foreign' }, method)));
+      fine.forEach((line) => stdin.write(line));
+      await tick();
+      expect(child.killedWith).toBeUndefined();
+      finish(child);
+    });
+    expect(spawned.input).toBe(fine.join(''));
+    expect(answers().map((a) => a.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(new Set(answers().map((a) => a.error.message))).toEqual(new Set(['kaprek: an extra argument has a switch as its value']));
+  });
+
   it('checks _meta on a session/load too, and refuses a session/new too long to read it', async () => {
     bindSessionAccount(dataDir, 'demo-foreign', 'konto1');
     bindSessionAccount(dataDir, 'demo-own', 'konto2');
@@ -751,7 +770,7 @@ describe('kaprek accounts exec', () => {
 
     it('relays what it would have to refuse or end with accounts to keep apart', async () => {
       const pad = 'B'.repeat(4096);
-      const unnamed = '{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"_meta":{"claudeCode":{"options":{"continue":true}}}}}\n';
+      const unnamed = '{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"_meta":{"claudeCode":{"options":{"continue":true,"extraArgs":{"verbose":"--resume=demo-unnoted"}}}}}}\n';
       const late = `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/demo","mcpServers":[{"x":"${pad}"}],"_meta":{}}}\n`;
       const batch = `[{"jsonrpc":"2.0","id":3,"method":"session/list","padding":"${pad}"}]\n`;
       const odd = '{"jsonrpc":"2.0","id":1,"result":{}}\n';
