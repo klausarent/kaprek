@@ -10,6 +10,7 @@ import { getSqlite } from '../lib/sqlite.mjs';
 import { scanProjects } from '../scan/scan.mjs';
 import { digestSession } from '../parser/parse.mjs';
 import { extractPaths, verdictFor } from './verdict.mjs';
+import { readRetentionEnabled } from '../artifacts/preserve.mjs';
 
 // `mentioned` holds the absolute paths a session's text named (see
 // verdict.mjs) — extracted at index time, checked against the disk at
@@ -132,9 +133,45 @@ export async function buildSearchIndex({ rootDir, dataDir, onProgress, importSql
   if (opened.unavailable) return opened;
   const { db } = opened;
   try {
-    const sessions = scanProjects(rootDir).flatMap((project) =>
+    const originals = scanProjects(rootDir).flatMap((project) =>
       project.sessions.map((session) => ({ ...session, projectSlug: project.projectSlug })),
     );
+    const originalIds = new Set(originals.map((s) => s.sessionId));
+
+    // Paket A: when the original transcript is gone (Claude Code's 30-day
+    // cleanup), a redacted copy under <dataDir>/preserved/<slug>/ keeps the
+    // session searchable. Originals win per sessionId, so a session present in
+    // both places is indexed once from the original. Only active when the
+    // retention switch is on (criterion 6: switch off → behavior as before).
+    let preserved = [];
+    if (readRetentionEnabled(dataDir)) {
+      const preservedRoot = path.join(dataDir, 'preserved');
+      if (fs.existsSync(preservedRoot)) {
+        for (const slugEntry of fs.readdirSync(preservedRoot, { withFileTypes: true })) {
+          if (!slugEntry.isDirectory()) continue;
+          const slugDir = path.join(preservedRoot, slugEntry.name);
+          let entries = [];
+          try { entries = fs.readdirSync(slugDir, { withFileTypes: true }); } catch { continue; }
+          for (const f of entries) {
+            if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+            const sessionId = path.basename(f.name, '.jsonl');
+            if (originalIds.has(sessionId)) continue; // original wins
+            const filePath = path.join(slugDir, f.name);
+            let stat;
+            try { stat = fs.statSync(filePath); } catch { continue; }
+            preserved.push({
+              sessionId,
+              file: filePath,
+              sizeBytes: stat.size,
+              mtime: stat.mtime.toISOString(),
+              projectSlug: slugEntry.name,
+            });
+          }
+        }
+      }
+    }
+
+    const sessions = [...originals, ...preserved];
 
     const selectStmt = db.prepare('SELECT mtime, size FROM indexed WHERE sessionId = ?');
     const deleteFtsStmt = db.prepare('DELETE FROM sessions_fts WHERE sessionId = ?');
