@@ -340,6 +340,24 @@ export async function runTurn({
   let model = null;
   let rateLimit = null;
 
+  // A session kaprek could not note would go on under an account nobody can
+  // look up. Noting it fails inside the harness's event callback, which
+  // swallows exceptions: the turn is stopped here and reported below.
+  let noteError = null;
+  const noteStop = new AbortController();
+  const noteSession = (sessionId) => {
+    if (accountId) {
+      try {
+        bindSessionAccount(dataDir, sessionId, accountId, accountIdentity);
+      } catch (err) {
+        noteError ??= err;
+        return false;
+      }
+    }
+    cliSessionId = sessionId;
+    return true;
+  };
+
   // Every event forwarded to onEvent below (the SSE live-view path) carries
   // the SAME sanitized content just written to the chat store — never the
   // raw adapter event — so the live stream can never leak a secret or an
@@ -348,9 +366,8 @@ export async function runTurn({
     switch (event.type) {
       case 'init':
         if (event.sessionId) {
-          if (accountId) bindSessionAccount(dataDir, event.sessionId, accountId, accountIdentity);
-          cliSessionId = event.sessionId;
-          if (accountId) writeHarnessMeta(dataDir, effectiveChatId, { harness: harnessName, cliSessionId, accountId, updatedAt: new Date().toISOString() });
+          if (!noteSession(event.sessionId)) noteStop.abort();
+          else if (accountId) writeHarnessMeta(dataDir, effectiveChatId, { harness: harnessName, cliSessionId, accountId, updatedAt: new Date().toISOString() });
         }
         if (event.model) model = event.model;
         onEvent?.(event);
@@ -423,10 +440,8 @@ export async function runTurn({
         onEvent?.(event);
         break;
       case 'result':
-        if (event.sessionId) {
-          if (accountId) bindSessionAccount(dataDir, event.sessionId, accountId, accountIdentity);
-          cliSessionId = event.sessionId;
-          if (accountId) writeHarnessMeta(dataDir, effectiveChatId, { harness: harnessName, cliSessionId, accountId, updatedAt: new Date().toISOString() });
+        if (event.sessionId && noteSession(event.sessionId) && accountId) {
+          writeHarnessMeta(dataDir, effectiveChatId, { harness: harnessName, cliSessionId, accountId, updatedAt: new Date().toISOString() });
         }
         onEvent?.(event);
         break;
@@ -720,7 +735,7 @@ export async function runTurn({
       settingsPath,
       onEvent: handleEvent,
       onApprovalRequest: wrappedOnApprovalRequest,
-      signal,
+      signal: accountId ? AbortSignal.any([signal, noteStop.signal].filter(Boolean)) : signal,
       requireAskCoverage,
       // Fail-closed for a trigger turn: an unrecognized built-in tool means
       // this file's ASK_TOOLS_* lists are stale against a newer CLI, which
@@ -753,9 +768,9 @@ export async function runTurn({
   }
   pendingTools.clear();
 
-  if (turnResult.sessionId) {
-    if (accountId) bindSessionAccount(dataDir, turnResult.sessionId, accountId, accountIdentity);
-    cliSessionId = turnResult.sessionId;
+  if (turnResult.sessionId) noteSession(turnResult.sessionId);
+  if (noteError) {
+    turnResult = { ...turnResult, stopReason: 'error', error: { message: `Claude session account could not be noted (${noteError.message}); the session cannot go on` } };
   }
 
   // The windows this turn saw are the freshest reading of its account. Filed

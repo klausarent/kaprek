@@ -1240,6 +1240,54 @@ test('the windows a claude-code turn saw are filed for its account, so the next 
   expect(readQuotas(tmpDir).get('konto1')).toMatchObject({ source: 'turn', windows: { '5h': { usedPercent: 42 }, '7d': { usedPercent: 61 } } });
 });
 
+test('a session whose account cannot be noted is stopped, and what it cost is in the log', async () => {
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }] }));
+  fs.writeFileSync(path.join(tmpDir, 'account-sessions'), 'a file where the notes would go');
+  let aborted;
+  const harness = {
+    startTurn: async ({ onEvent, signal }) => {
+      // The real harness swallows what a listener throws (safeEmit).
+      try {
+        onEvent({ type: 'init', sessionId: 'demo-session', tools: [], model: 'demo', permissionMode: 'default' });
+      } catch {
+        // as above
+      }
+      aborted = signal?.aborted;
+      return { sessionId: 'demo-session', costUsd: 0.25, usage: {}, stopReason: aborted ? 'aborted' : 'result', error: null };
+    },
+  };
+  const events = [];
+  const result = await runTurn({ dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir, onEvent: (e) => events.push(e.type) });
+  expect(aborted).toBe(true);
+  expect(result).toMatchObject({ cliSessionId: null, stopReason: 'error', error: { message: expect.stringMatching(/account/i) } });
+  expect(readRuns(tmpDir)).toMatchObject([{ costUsd: 0.25, stopReason: 'error' }]);
+  expect(events).toEqual(['init']);
+});
+
+test('the caller can still stop a turn that runs on an account', async () => {
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }] }));
+  const stop = new AbortController();
+  const seen = [];
+  const harness = {
+    startTurn: async ({ signal }) => {
+      seen.push(signal.aborted);
+      stop.abort();
+      seen.push(signal.aborted);
+      return { sessionId: 'demo-session', costUsd: 0, usage: {}, stopReason: 'aborted', error: null };
+    },
+  };
+  await runTurn({ dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir, signal: stop.signal });
+  expect(seen).toEqual([false, true]);
+});
+
+test('a broken accounts.json refuses a new chat before the harness starts', async () => {
+  fs.writeFileSync(path.join(tmpDir, 'accounts.json'), '{broken');
+  let started = false;
+  const harness = { startTurn: async () => { started = true; return { sessionId: null, stopReason: 'result' }; } };
+  await expect(runTurn({ dataDir: tmpDir, text: 'demo', harness, harnessName: 'claude-code', cwd: tmpDir })).rejects.toThrow(/account/i);
+  expect(started).toBe(false);
+});
+
 test('Claude continuations stay on their original account and fail closed when it is full', async () => {
   fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: null }, { id: 'demo-b', tokenEnv: null }] }));
   const seen = [];

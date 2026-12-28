@@ -609,6 +609,21 @@ describe('proxy-route', () => {
     expect(result.detail.join('\n')).toMatch(/process environment/);
   });
 
+  it('routed over https: fail, and the address it gives is the one the proxy listens on', () => {
+    const at = (url, dataDir) => checkProxyRoute({ dataDir, settingsPath: routedSettings(url), env: {}, autostartStatus: installed });
+    const running = tmpdir();
+    writePid(running, { pid: process.pid, port: 4911 });
+    for (const url of ['https://127.0.0.1:9443', 'https://127.0.0.1']) {
+      const result = at(url, running);
+      expect(result.status).toBe('fail');
+      expect(result.message).toMatch(/Use http:\/\/127\.0\.0\.1:4911\./);
+    }
+    const stopped = at('https://127.0.0.1:9443', tmpdir());
+    expect(stopped.status).toBe('fail');
+    expect(stopped.message).toMatch(/not running/);
+    expect(stopped.message).not.toMatch(/Use http:/);
+  });
+
   it('runDoctor includes proxy-route and counts it in summary.total', async () => {
     const report = await runDoctor({ dataDir: tmpdir(), rootDir: tmpdir(), settingsPath: path.join(tmpdir(), 'settings.json'), env: {}, autostartStatus: installed });
     const proxy = report.checks.find((c) => c.id === 'proxy-route');

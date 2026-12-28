@@ -247,10 +247,12 @@ export function checkProxyRoute({ dataDir, settingsPath = path.join(claudeConfig
     if (!PROXY_HOSTS.has(url.hostname)) return check('proxy-route', 'ok', nothing, detail);
 
     const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
-    if (url.protocol !== 'http:') {
-      return check('proxy-route', 'fail', `Claude Code is routed to ${shown}, but the kaprek proxy speaks plain http. Use http://${url.host}.`, detail);
-    }
     const pid = readPid(dataDir);
+    if (url.protocol !== 'http:') {
+      // The port in an https address is often not the proxy's: name the one it listens on.
+      const fix = pid && isAlive(pid.pid) ? `Use http://${url.hostname}:${pid.port}.` : 'It is not running either: start it with `kaprek proxy`, or remove ANTHROPIC_BASE_URL.';
+      return check('proxy-route', 'fail', `Claude Code is routed to ${shown}, but the kaprek proxy speaks plain http. ${fix}`, detail);
+    }
     if (!pid || !isAlive(pid.pid)) {
       return check('proxy-route', 'fail', `Claude Code is routed to ${shown} but the kaprek proxy is not running — Claude Code cannot reach Anthropic. Start it with \`kaprek proxy\`, or remove ANTHROPIC_BASE_URL.`, detail);
     }

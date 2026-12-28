@@ -198,6 +198,21 @@ test('the actually spawned child env is the minimal allowlist, not process.env',
   expect(seenOptions.env).not.toHaveProperty('GITHUB_TOKEN');
 });
 
+test('a token variable of accounts.json that looks like one of ZCode\'s own reaches neither the pre-flight nor the turn', async () => {
+  const dir = tmpDir();
+  const seen = [];
+  const spawnFn = (command, args, options) => {
+    seen.push(options.env);
+    return (args.includes('plugins') ? fakePluginsListSpawn() : fakeCliAnswering('done', 'ok'))(command, args, options);
+  };
+  await runGlmTurn({ cwd: dir, prompt: 'go', logDir: dir, ...happyOptions(dir, { ZCODE_DEMO_TOKEN: 'demo-token', ZCODE_DEMO: 'kept' }), tokenVars: ['ZCODE_DEMO_TOKEN'], spawnFn });
+  expect(seen).toHaveLength(2);
+  for (const env of seen) {
+    expect(env).not.toHaveProperty('ZCODE_DEMO_TOKEN');
+    expect(env.ZCODE_DEMO).toBe('kept');
+  }
+});
+
 // ---- pre-flight: plugins list + config.json (P1a) ----
 
 test('parsePluginsList / auditPluginsList: an enabled plugin with a non-none MCP id not in KNOWN_SAFE_MCP refuses the turn', async () => {

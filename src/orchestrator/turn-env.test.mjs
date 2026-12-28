@@ -17,6 +17,7 @@ const REPORT_ENV = `
 const fs = require('node:fs');
 const names = Object.keys(process.env).filter((n) => /^(ANTHROPIC_(API_KEY|AUTH_TOKEN)|CLAUDE_CODE_OAUTH_TOKEN|DEMO_TOKEN_\\w+|KAPREK_ACCOUNT)$/i.test(n)).sort();
 fs.appendFileSync(process.argv[1], JSON.stringify(names) + '\\n');
+fs.appendFileSync(process.argv[1] + '.token', String(process.env.CLAUDE_CODE_OAUTH_TOKEN) + '\\n');
 const say = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 say({ type: 'system', subtype: 'init', session_id: 'demo-session', tools: [], model: 'demo' });
 say({ type: 'result', subtype: 'success', is_error: false, session_id: 'demo-session', result: 'ok' });
@@ -42,6 +43,8 @@ beforeEach(() => {
   vi.stubEnv('ANTHROPIC_API_KEY', 'demo-key');
   vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'demo-bearer');
   vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'demo-subscription');
+  // What a kaprek session around the test run hands down.
+  for (const name of ['KAPREK_ACCOUNT', 'KAPREK_ACCOUNT_IDENTITY']) vi.stubEnv(name, undefined);
 });
 
 afterEach(() => {
@@ -49,12 +52,15 @@ afterEach(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
+/** The token itself, one per start: the stand-in's own demo values, never a real one. */
+const tokens = () => fs.readFileSync(`${report}.token`, 'utf8').trim().split('\n');
 const seen = () => fs.readFileSync(report, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 
 test('a chat turn without accounts.json starts the CLI without an API key and keeps the subscription token', async () => {
   const result = await runTurn({ dataDir, text: 'demo', harness, harnessName: 'claude-code', cwd: dataDir });
   expect(result.error ?? null).toBeNull();
   expect(seen()).toEqual([['CLAUDE_CODE_OAUTH_TOKEN']]);
+  expect(tokens()).toEqual(['demo-subscription']);
 });
 
 test('a trigger turn without accounts.json starts the CLI without an API key', async () => {
@@ -71,6 +77,7 @@ test('with accounts.json a turn carries only the token of its own account', asyn
   fs.writeFileSync(path.join(dataDir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'demo-a', tokenEnv: 'DEMO_TOKEN_A' }, { id: 'demo-b', tokenEnv: 'DEMO_TOKEN_B' }] }));
   await runTurn({ dataDir, text: 'demo', harness, harnessName: 'claude-code', cwd: dataDir });
   expect(seen()).toEqual([['CLAUDE_CODE_OAUTH_TOKEN', 'KAPREK_ACCOUNT']]);
+  expect(tokens()).toEqual(['demo-a']);
 });
 
 test('Windows ignores case in variable names, other systems do not', () => {

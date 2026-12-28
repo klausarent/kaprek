@@ -1695,7 +1695,9 @@ export function createTriggerRunner({
           // than as a second ordinary run of the same trigger.
           replayOf: entry.id,
           silent: false,
-        });
+          // A turn refused before it started (an account that cannot be used,
+          // say) never got to the action either: it takes the same way back.
+        }).catch((err) => ({ stopReason: 'error', error: { message: err?.message ?? String(err) } }));
 
       log(`trigger ${triggerId ?? 'unknown'}: running an approved action in a follow-up turn (chat ${chatId})`);
       let result = await runOnce();

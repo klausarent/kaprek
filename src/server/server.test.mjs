@@ -3095,6 +3095,38 @@ test('replay: when both attempts die before the action, the approval is handed b
   expect(second.status).toBe(200);
 });
 
+test('replay: when the follow-up turn is refused before it starts, the approval is handed back instead of burnt', async () => {
+  let turns = 0;
+  const gap = coverageGapHarness({ failures: 0 });
+  const harness = {
+    startTurn: async (options) => {
+      turns += 1;
+      // What a session whose account cannot be used does.
+      if (turns > 1) throw new Error('demo account unavailable');
+      return gap.startTurn(options);
+    },
+  };
+  const { url, runner } = await boot({ harness, harnessName: 'fake' });
+  await postJson(`${url}/api/triggers`, everyMinutesTrigger({ id: 'ask-me', escalation: 'question' }));
+
+  await runner.fireTrigger('ask-me', { cause: { origin: 'schedule' } });
+  const filed = (await (await fetch(`${url}/api/approvals`)).json()).approvals[0];
+  expect(await postJson(`${url}/api/approvals/${filed.id}`, { chatId: filed.chatId, behavior: 'allow' })).toMatchObject({ status: 200 });
+
+  const reopened = await vi.waitFor(
+    async () => {
+      const list = (await (await fetch(`${url}/api/approvals`)).json()).approvals;
+      expect(list).toHaveLength(1);
+      return list[0];
+    },
+    { timeout: 4_000 },
+  );
+  expect(reopened.id).toBe('q-1');
+  expect(turns).toBe(2);
+  const entry = (await settledApprovalsFile(url)).find((e) => e.requestId === 'q-1');
+  expect(entry).toMatchObject({ status: 'pending', decision: null, replayFailedReason: 'demo account unavailable' });
+});
+
 /**
  * A harness whose turns answer in the relay's shape, plus a stub grok peer.
  * Neither ever reaches a real CLI: `boot` is handed the stub through

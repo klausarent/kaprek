@@ -111,6 +111,7 @@ import {
   parsePeerAnswer,
   registerPeerDriver,
 } from './driver.mjs';
+import { withoutVars } from '../turn-env.mjs';
 
 /**
  * The biggest prompt this driver will hand the CLI, in UTF-8 bytes.
@@ -1085,6 +1086,7 @@ export async function runGlmTurn({
   logDir = null,
   spawnFn = spawn,
   env = process.env,
+  tokenVars = [],
   schema = PEER_OUTPUT_SCHEMA,
   validate = true,
   attachmentMaxBytes = GLM_ATTACHMENT_MAX_BYTES,
@@ -1111,7 +1113,9 @@ export async function runGlmTurn({
   // one addition, never overwritten when it is already set (a caller's
   // ZCODE_BUILTIN_PROVIDER_CONFIG_FILE, picked up by the ZCODE_ prefix rule,
   // still wins). Without it the CLI aborts before the model ever runs.
-  const childEnv = buildGlmChildEnv(env);
+  // `tokenVars` (accounts.json's Claude tokens) go first: one of them may be
+  // named ZCODE_….
+  const childEnv = buildGlmChildEnv(withoutVars(env, tokenVars));
   if (!childEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE) childEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = providerConfigPath;
 
   // Prevention before detection: refuses before a turn ever starts if this
