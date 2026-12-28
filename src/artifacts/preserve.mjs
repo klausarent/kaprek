@@ -19,7 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import readline from 'node:readline';
-import { redactSecrets } from '../parser/parse.mjs';
+import { redactJson } from '../parser/parse.mjs';
 
 const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024;
 const DEFAULT_MAX_SESSION_BYTES = 100 * 1024 * 1024;
@@ -311,22 +311,10 @@ export { isSafeRelPath };
 export function readRetentionEnabled(dataDir) {
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(dataDir, 'retention.json'), 'utf8'));
-    return parsed && typeof parsed === 'object' && parsed.enabled === true;
+    return parsed?.enabled === true;
   } catch {
     return false;
   }
-}
-
-/** Recursively replaces every string value with its redactSecrets() form. Other types pass through, so the line re-serializes to valid JSON with all fields intact — only secret VALUES are replaced. */
-function redactJsonStrings(value) {
-  if (typeof value === 'string') return redactSecrets(value);
-  if (Array.isArray(value)) return value.map(redactJsonStrings);
-  if (value && typeof value === 'object') {
-    const out = {};
-    for (const key of Object.keys(value)) out[key] = redactJsonStrings(value[key]);
-    return out;
-  }
-  return value;
 }
 
 /**
@@ -382,7 +370,7 @@ async function preserveOneTranscript(srcPath, destPath, manifestEntry = null) {
     let omittedLines = 0;
     if (wholeJson) {
       const parsed = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
-      fs.writeFileSync(tempPath, `${JSON.stringify(redactJsonStrings(parsed), null, 2)}\n`, 'utf8');
+      fs.writeFileSync(tempPath, `${JSON.stringify(redactJson(parsed), null, 2)}\n`, 'utf8');
     } else {
       const out = fs.createWriteStream(tempPath, { encoding: 'utf8' });
       const state = { omittedLines: 0 };
@@ -394,7 +382,7 @@ async function preserveOneTranscript(srcPath, destPath, manifestEntry = null) {
         for await (const line of rl) {
           if (!line.trim()) { state.omittedLines += 1; continue; }
           try {
-            yield `${JSON.stringify(redactJsonStrings(JSON.parse(line)))}\n`;
+            yield `${JSON.stringify(redactJson(JSON.parse(line)))}\n`;
           } catch {
             state.omittedLines += 1; // unparseable line: dropped from the copy, counted in the manifest
           }

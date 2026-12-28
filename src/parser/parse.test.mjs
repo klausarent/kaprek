@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digestSession, redactSecrets, registerSecret, clearRegisteredSecrets } from './parse.mjs';
+import { digestSession, redactJson, redactSecrets, registerSecret, clearRegisteredSecrets } from './parse.mjs';
 
 // registerSecret() writes into module-level state, so one test's registered
 // value must not survive into the next one's expectations.
@@ -271,8 +271,109 @@ test('redactSecrets: Bearer <token> becomes "Bearer [REDACTED]"', () => {
 
 test('redactSecrets: KEY=VALUE/KEY: VALUE lines keep the key name, value is redacted', () => {
   expect(redactSecrets('MC_API_TOKEN=supergeheimerwert123')).toBe('MC_API_TOKEN=[REDACTED]');
-  expect(redactSecrets('VAULT_TOKEN: "secretvalue12345"')).toBe('VAULT_TOKEN=[REDACTED]');
+  expect(redactSecrets('VAULT_TOKEN: "secretvalue12345"')).toBe('VAULT_TOKEN: "[REDACTED]"');
   expect(redactSecrets('DB_PASSWORD=hunter2secret')).toBe('DB_PASSWORD=[REDACTED]');
+});
+
+// The README promises TOKEN=, SECRET=, API_KEY= and PASSWORD= by name. Values
+// are made up and carry no known key format, so only the name can catch them.
+const VALUE = 'zq81' + 'Kw07xT';
+
+test.each(['TOKEN', 'SECRET', 'API_KEY', 'PASSWORD', 'APIKEY', 'PASSWD', 'MY_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'OPENAI_API_KEY', 'DB_PASSWORD_2', 'X-API-KEY'])(
+  'redactSecrets: %s is redacted in every spelling of an assignment',
+  (name) => {
+    const cases = [
+      (v) => `${name}=${v}`,
+      (v) => `export ${name}=${v} && run`,
+      (v) => `${name}="${v}"`,
+      (v) => `${name}='${v}' next`,
+      (v) => `${name} = "${v}";`,
+      (v) => `${name}: ${v}`,
+      (v) => `${name}:${v}`,
+      (v) => `${name}: "${v}"`,
+      (v) => `${name}:\n${v}`,
+      (v) => `const ${name} =\n  '${v}';`,
+      (v) => `**${name}:** ${v}`,
+      (v) => `env["${name}"] = "${v}"`,
+      (v) => `echo '${name}='${v}`,
+      (v) => `{"${name}":"${v}","port":1}`,
+      (v) => `{ "${name}" : "${v}" }`,
+      (v) => JSON.stringify({ command: `export ${name}=${v}`, cwd: 'x' }),
+      (v) => JSON.stringify({ command: `${name}="${v}" run`, cwd: 'x' }),
+      (v) => JSON.stringify({ body: JSON.stringify({ [name]: v, port: 1 }) }),
+    ];
+    for (const build of cases) expect(redactSecrets(build(VALUE))).toBe(build('[REDACTED]'));
+  },
+);
+
+test('redactSecrets: a quoted value goes completely, blanks and escaped quotes included', () => {
+  expect(redactSecrets('PASSWORD="two words 1" ls')).toBe('PASSWORD="[REDACTED]" ls');
+  expect(redactSecrets('PASSWORD="ab\\"cd efg" ls')).toBe('PASSWORD="[REDACTED]" ls');
+  const nested = JSON.stringify({ body: JSON.stringify({ PASSWORD: 'ab"cd\\efg\\', port: 1 }) });
+  expect(JSON.parse(JSON.parse(redactSecrets(nested)).body)).toEqual({ PASSWORD: '[REDACTED]', port: 1 });
+  expect(redactSecrets('PASSWORD="ab"cdefg12 ls')).toBe('PASSWORD=[REDACTED] ls');
+  expect(redactSecrets('PASSWORD="never12closed ls')).toBe('PASSWORD="[REDACTED] ls');
+});
+
+test('redactSecrets: a short password is redacted, a number under a JSON name stays valid JSON', () => {
+  expect(redactSecrets('PASSWORD=hunter2')).toBe('PASSWORD=[REDACTED]');
+  expect(redactSecrets('PASSWORD: hunter2')).toBe('PASSWORD: [REDACTED]');
+  expect(redactSecrets('{"SECRET": 1234567890, "port": 1}')).toBe('{"SECRET": "[REDACTED]", "port": 1}');
+});
+
+test.each([
+  'max_tokens: 4096',
+  'MAX_TOKENS: 4096',
+  'MAX_TOKENS=200000000',
+  '{"max_tokens":128000,"MAX_TOKENS":128000}',
+  'tokenizer="cl100k_base_large"',
+  'TOKENIZER=cl100k_base_large',
+  'total_tokens: 12345678',
+  '{"total_tokens":12345678,"input_tokens":87654321}',
+  'token = readToken(file)',
+  'const TOKEN = readToken(file);',
+  'const TOKEN = config.token;',
+  'TOKEN: string;',
+  'if (TOKEN === undefined) return;',
+  'TOKEN::parseSomething',
+  'SECRET: Zugangsdaten liegen im Tresor.',
+  'Das TOKEN ist abgelaufen, das PASSWORD auch.',
+  'SECRETARY=Hildegard',
+  'PASSWORDLESS=activated',
+  'TOKEN=$MY_TOKEN',
+  'TOKEN="${MY_TOKEN}"',
+  'TOKEN: ${{ secrets.MY_TOKEN }}',
+  'API_KEY=<your-key-here>',
+  'API_KEY = process.env.API_KEY;',
+  'TOKEN=$(cat /run/secrets/token)',
+  'TOKEN=\nNEXT_LINE=something',
+  'names such as `TOKEN=`/`API_KEY=`-style assignments and `others`',
+])('redactSecrets: no secret, stays as it is: %s', (text) => {
+  expect(redactSecrets(text)).toBe(text);
+});
+
+test('redactSecrets: a line of 3 MB is no way to stall it', () => {
+  const size = 3 * 1024 * 1024;
+  const units = ['x', ' ', '"', '\\', 'TOKEN', 'TOKEN ', 'TOKEN=', 'TOKEN="', 'TOKEN=\\"', 'TOKEN=$(', 'TOKEN=<', 'TOKEN"=[', 'TOKEN"=1,', 'TOKEN:"$(x', 'TOKEN: f('];
+  for (const unit of units) {
+    for (const start of ['', 'TOKEN=', 'TOKEN: "']) {
+      const line = start + unit.repeat(Math.ceil(size / unit.length));
+      const before = performance.now();
+      redactSecrets(line);
+      // Measured: under 0.3 s. Quadratic behaviour would take minutes.
+      expect(performance.now() - before, JSON.stringify(start + unit)).toBeLessThan(5000);
+    }
+  }
+}, 120_000);
+
+test('redactJson: strings, keys and values under a secret name; the shape stays', () => {
+  const input = { command: `export MY_TOKEN=${VALUE}`, env: { API_KEY: VALUE, MAX_TOKENS: 200000000, PORT: 8080 }, list: [`PASSWORD=${VALUE}`, null, true] };
+  expect(redactJson(input)).toEqual({
+    command: 'export MY_TOKEN=[REDACTED]',
+    env: { API_KEY: '[REDACTED]', MAX_TOKENS: 200000000, PORT: 8080 },
+    list: ['PASSWORD=[REDACTED]', null, true],
+  });
+  expect(redactJson(null)).toBe(null);
 });
 
 test('redactSecrets: umlaut text stays unchanged', () => {

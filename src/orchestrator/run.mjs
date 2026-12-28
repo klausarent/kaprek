@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openChats } from '../chats/store.mjs';
 import { appendRun } from './runs.mjs';
-import { redactSecrets, truncate } from '../parser/parse.mjs';
+import { redactJson, redactSecrets, truncate } from '../parser/parse.mjs';
 import { EXTERNAL_RULE, hasExternal } from '../parser/external.mjs';
 import { writeMcpConfig, cleanupMcpConfig } from '../apps/mcp-config.mjs';
 import { writeHarnessSettings, mergeAskList, PROFILE_CLI_MODE } from '../harness/settings.mjs';
@@ -64,12 +64,7 @@ function sanitizeText(str, maxLen, redact) {
  * length limit once the matching tool-end lands.
  */
 function redactInputObject(input, redact) {
-  if (!redact || input === null || typeof input !== 'object') return input;
-  try {
-    return JSON.parse(redactSecrets(JSON.stringify(input)));
-  } catch {
-    return input; // non-JSON-serializable input (rare) — forward unredacted rather than crash the turn
-  }
+  return redact ? redactJson(input) : input;
 }
 
 /**
