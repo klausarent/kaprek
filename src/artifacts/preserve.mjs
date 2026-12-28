@@ -294,7 +294,7 @@ export function sweepSessionArtifacts({ tmpRoot = path.join(os.tmpdir(), 'claude
 export { isSafeRelPath };
 
 // ---------------------------------------------------------------------------
-// Transcript preservation (KAP-211 Paket A).
+// Transcript preservation, off unless <dataDir>/retention.json says otherwise.
 //
 // Claude Code deletes transcripts after 30 days. When the retention switch
 // (<dataDir>/retention.json, {"enabled": true}) is on, preserveTranscript()
@@ -335,21 +335,23 @@ function redactJsonStrings(value) {
  * JSON for .meta.json (pretty-printed multi-line — treating it as JSONL
  * would drop every line).
  *
- * Idempotence + no-regression guard, in this order:
- *  - a copy whose mtime equals the original's means "same source state" →
- *    null, nothing written (the copy carries the original's mtime, so size
- *    never matches and must not be compared — a second run must write
- *    nothing new, criterion 7);
- *  - an older original never replaces a newer copy (a truncated or
- *    rolled-back transcript must not shrink the archive, criterion 5);
+ * When nothing is written (null):
+ *  - the original still has the size and mtime noted in the manifest, so a
+ *    second run writes nothing new. Without a manifest entry only the mtime
+ *    is compared: the copy carries the original's, its size differs once
+ *    something was redacted;
+ *  - the original is smaller or older than noted: a truncated or rolled-back
+ *    transcript must not shrink the archive.
+ *
+ * Otherwise:
  *  - the copy is written to a temp file that does not end in .jsonl and
  *    renamed over the target, so a failed attempt leaves the previous copy
- *    byte-identical (criterion 5);
+ *    byte-identical;
  *  - mtime is set on the temp file BEFORE rename, so an interrupted run never
- *    leaves a copy that looks newer than the original (point 6);
+ *    leaves a copy that looks newer than the original;
  *  - `pipeline` with an async generator handles backpressure and propagates
  *    write errors (ENOSPC etc.) instead of dropping them, so a full disk no
- *    longer kills the process (point 1).
+ *    longer kills the process.
  */
 async function preserveOneTranscript(srcPath, destPath, manifestEntry = null) {
   let stat;
@@ -360,9 +362,7 @@ async function preserveOneTranscript(srcPath, destPath, manifestEntry = null) {
   }
  
   // A manifest entry describes the original's state; the copy must exist
-  // too, otherwise it is (re)created even if the original is unchanged
-  // (point 2: size+mtime comparison; point 3: subagent copies checked
-  // independently of the main file).
+  // too, otherwise it is (re)created even if the original is unchanged.
   let copyExists = true;
   try { fs.statSync(destPath); } catch { copyExists = false; }
   if (manifestEntry) {
@@ -403,7 +403,7 @@ async function preserveOneTranscript(srcPath, destPath, manifestEntry = null) {
       await pipeline(lines(), out);
       omittedLines = state.omittedLines;
     }
-    fs.utimesSync(tempPath, stat.atime, stat.mtime); // point 6: mtime before rename
+    fs.utimesSync(tempPath, stat.atime, stat.mtime); // before the rename, see above
     fs.renameSync(tempPath, destPath);
     return { size: stat.size, mtimeMs: stat.mtimeMs, omittedLines };
   } catch (err) {
@@ -428,12 +428,12 @@ export async function preserveTranscript(jsonlPath, dataDir, { slug } = {}) {
   const manifestPath = path.join(preservedRoot, `${sessionId}.manifest.json`);
   const old = readManifest(manifestPath);
   // Transcript manifests carry `original` for the main file; subagents live in
-  // `files` as `{ relPath, size, mtimeMs, omittedLines }` (point 4).
+  // `files` as `{ relPath, size, mtimeMs, omittedLines }`.
   const mainEntry = old.original ?? null;
 
   const main = await preserveOneTranscript(jsonlPath, mainDest, mainEntry);
 
-  // Subagents checked on every run (point 3), not only when main changed.
+  // Subagents are checked on every run, not only when main changed.
   const subagentsDir = path.join(transcriptDir, sessionId, 'subagents');
   let entries = [];
   try {

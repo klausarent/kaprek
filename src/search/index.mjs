@@ -138,11 +138,11 @@ export async function buildSearchIndex({ rootDir, dataDir, onProgress, importSql
     );
     const originalIds = new Set(originals.map((s) => s.sessionId));
 
-    // Paket A: when the original transcript is gone (Claude Code's 30-day
+    // When the original transcript is gone (Claude Code's 30-day
     // cleanup), a redacted copy under <dataDir>/preserved/<slug>/ keeps the
     // session searchable. Originals win per sessionId, so a session present in
     // both places is indexed once from the original. Only active when the
-    // retention switch is on (criterion 6: switch off → behavior as before).
+    // retention switch is on.
     let preserved = [];
     if (readRetentionEnabled(dataDir)) {
       const preservedRoot = path.join(dataDir, 'preserved');

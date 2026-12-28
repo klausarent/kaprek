@@ -468,7 +468,7 @@ async function handleSearch(res, dataDir, query, importSqlite) {
  * a sweep failure must never fail the reindex response itself.
  */
 async function handleReindex(res, rootDir, dataDir, importSqlite, tmpRoot) {
-  // Paket A: preserve transcripts before indexing (best-effort, never blocks reindex)
+  // Preserve transcripts before indexing (best-effort, never blocks the reindex).
   let preserved = { copied: 0, skipped: 0, failed: 0 };
   try {
     if (readRetentionEnabled(dataDir)) {

@@ -1,4 +1,4 @@
-﻿// Smoke tests for the CLI entrypoint (bin/cli.mjs), run as real child
+// Smoke tests for the CLI entrypoint (bin/cli.mjs), run as real child
 // processes. Run: npx vitest run src/cli/cli.test.mjs
 import { test, expect, afterEach, describe } from 'vitest';
 import fs from 'node:fs';
@@ -15,7 +15,7 @@ import { ensureInstanceToken, TOKEN_HEADER } from '../server/token.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = path.join(__dirname, '..', '..', 'bin', 'cli.mjs');
 // Points the spawned CLI's data dir at a temp directory (see
-// src/lib/appdir.mjs) â€” a test must never write into the real app dir, and
+// src/lib/appdir.mjs) — a test must never write into the real app dir, and
 // this is also how the test gets at the child's instance token.
 const DATA_DIR_ENV = `${getPackageName().toUpperCase().replace(/-/g, '_')}_DATA_DIR`;
 
@@ -199,7 +199,7 @@ test('a failed startServer() releases the instance lock instead of leaving the p
   // Occupies every port startWithPortRetry() would try (MAX_PORT_ATTEMPTS in
   // bin/cli.mjs is 10; a wider range here so this test does not depend on
   // that exact value) so startServer() is guaranteed to exhaust its retries
-  // and throw â€” the failure path this test is actually about.
+  // and throw — the failure path this test is actually about.
   const blockers = [];
   for (let i = 0; i <= 20; i += 1) {
     const blocker = net.createServer();
@@ -223,7 +223,7 @@ test('a failed startServer() releases the instance lock instead of leaving the p
     //
     // The re-acquire below deliberately claims less than it looks like. The
     // child is already gone by the time collectRun() resolves, and the OS
-    // frees its handle with it â€” this suite proves that separately ("a pipe
+    // frees its handle with it — this suite proves that separately ("a pipe
     // name is free again the moment its holder is SIGKILLed"). So this cannot
     // detect a failure path that forgets to close the handle; after a process
     // exit nothing can. It is an end-to-end check that a dead failed start
