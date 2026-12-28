@@ -733,7 +733,8 @@ Control (Anthropic's limitation for such tokens).
    data dir but are logged in to different accounts. Give token accounts their
    `org` too: a token does not say whose it is, so without `org` kaprek cannot
    tell when the variable starts holding another subscription's token.
-3. `kaprek accounts` shows each account's 5h/7d windows and the next pick;
+3. `kaprek accounts` shows each account's 5h/7d windows and the next pick, and
+   names every entry it leaves out with the reason (a misspelled `org`, say);
    `kaprek claude [args]` starts Claude Code on it. kaprek's own chat and
    trigger turns and the Claude peer of the council pick the same way. The
    other agents kaprek runs (codex, grok, GLM) get none of the token variables

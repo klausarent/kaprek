@@ -43,6 +43,15 @@ function pct(v) {
   return v === null || v === undefined ? '–' : `${v} %`;
 }
 
+// Why loadAccounts left an entry of accounts.json out.
+const DROPPED = {
+  id: 'id fehlt oder ist ungültig (erlaubt sind bis zu 32 Zeichen aus a-z, 0-9, _ und -, vorn ein Buchstabe oder eine Ziffer)',
+  reserved: 'id ist ein Gerätename von Windows',
+  duplicate: 'id gibt es weiter oben schon',
+  tokenEnv: 'tokenEnv muss der Name einer Umgebungsvariablen sein (A-Z, 0-9 und _); das Token selbst gehört nicht in diese Datei',
+  org: 'org muss der Anfang der Organisations-ID sein (mindestens 4 Zeichen aus 0-9, a-f und -)',
+};
+
 export async function runAccountsCommand(args, { dataDir, env = process.env, envFile = defaultEnvFile(), log = console.log, now = Date.now(), loginOrg = loginOrgFrom(), probeFn, execFn = execWithAccount, errorLog = (l) => process.stderr.write(`${l}\n`) } = {}) {
   if (args[0] === 'exec') {
     const sep = args.indexOf('--');
@@ -67,13 +76,18 @@ export async function runAccountsCommand(args, { dataDir, env = process.env, env
     log(ACCOUNTS_USAGE);
     return 1;
   }
-  const { accounts, thresholds, staleMinutes, configured } = loadAccounts(dataDir);
+  const { accounts, thresholds, staleMinutes, configured, dropped } = loadAccounts(dataDir);
+  const logDropped = () => {
+    for (const d of dropped) log(`Weggelassen: ${d.id ?? `Eintrag ${d.position}`} – ${DROPPED[d.reason]}`);
+  };
   // There but unusable: no session starts on it (chooseSession refuses), so
   // the /login loadAccounts falls back to is no answer here either.
   if (!configured && fs.existsSync(accountsPath(dataDir))) {
     const reason = `${accountsPath(dataDir)} ist unlesbar oder nennt kein gültiges Konto`;
-    if (sub === 'list') log(`${reason}. Bis das behoben ist, startet kaprek keine Claude-Session.`);
-    else if (json) log(JSON.stringify({ id: null, label: null, tokenEnv: null, exhausted: false, overThreshold: false, unmeasured: false, retryAt: null, reason, load: null, probed: [] }));
+    if (sub === 'list') {
+      logDropped();
+      log(`${reason}. Bis das behoben ist, startet kaprek keine Claude-Session.`);
+    } else if (json) log(JSON.stringify({ id: null, label: null, tokenEnv: null, exhausted: false, overThreshold: false, unmeasured: false, retryAt: null, reason, load: null, probed: [] }));
     else log(`kein Konto: ${reason}`);
     return sub === 'list' ? 0 : 5;
   }
@@ -119,6 +133,7 @@ export async function runAccountsCommand(args, { dataDir, env = process.env, env
     const auth = snap?.authError ? '  Auth-Fehler' : snap?.status === 'rejected' ? '  abgelehnt' : '';
     log(`${a.id.padEnd(10)} ${a.label.padEnd(12)} 5h ${pct(load.fiveHour).padStart(5)}  7d ${pct(load.sevenDay).padStart(5)}  ${cred}${auth}${seen ? `  Stand ${seen}${old}` : '  noch nie gemessen'}`);
   }
+  logDropped();
   if (probed.length) log(`Gemessen: ${probed.map((p) => `${p.id} ${p.result}`).join(', ')}`);
   if (pick.account) log(`Nächste Session: ${pick.account.id}${pick.overThreshold ? ' (über der Schwelle, aber nicht voll)' : pick.unmeasured ? ' (noch nie gemessen)' : ''}`);
   else log(pick.exhausted ? `Alle Konten voll. Frühestens frei: ${pick.retryAt ?? 'unbekannt'}` : 'Kein Konto nutzbar.');

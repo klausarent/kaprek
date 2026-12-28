@@ -18,6 +18,7 @@ describe('loadAccounts', () => {
       accounts: [{ id: 'konto1', label: 'Konto 1', tokenEnv: null }],
       configured: false,
       stripEnv: [],
+      dropped: [],
     });
   });
 
@@ -45,6 +46,30 @@ describe('loadAccounts', () => {
     ]);
     // Dropped and duplicate entries still name variables a session must not inherit.
     expect(out.stripEnv).toEqual(['CLAUDE_TOKEN_KONTO2', 'DUP', 'X']);
+  });
+
+  it('says which entries it left out and why, without the value that was wrong', () => {
+    const good = { id: 'konto1', tokenEnv: null, org: '0a1b2c3d' };
+    const bad = [
+      { id: 'konto2', tokenEnv: null, org: 'demo-org' },
+      { id: 'konto3', tokenEnv: 'sk-ant-oat01-SECRET' },
+      { id: 'sk-ant-oat01-SECRET!' },
+      { id: 'nul' },
+      { id: 'konto1' },
+      null,
+    ];
+    fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: [good, ...bad] }));
+    const { dropped } = loadAccounts(dir);
+    expect(dropped).toEqual([
+      { position: 2, id: 'konto2', reason: 'org' },
+      { position: 3, id: 'konto3', reason: 'tokenEnv' },
+      { position: 4, id: null, reason: 'id' },
+      { position: 5, id: 'nul', reason: 'reserved' },
+      { position: 6, id: 'konto1', reason: 'duplicate' },
+      { position: 7, id: null, reason: 'id' },
+    ]);
+    fs.writeFileSync(accountsPath(dir), JSON.stringify({ accounts: bad.slice(0, 1) }));
+    expect(loadAccounts(dir)).toMatchObject({ configured: false, dropped: [{ position: 1, id: 'konto2', reason: 'org' }] });
   });
 
   it('falls back to the default on broken JSON', () => {

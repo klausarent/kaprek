@@ -41,13 +41,19 @@ function probeModel(value) {
   return typeof value === 'string' && PROBE_MODEL_RE.test(value) ? value : DEFAULT_PROBE_MODEL;
 }
 
+/**
+ * What accounts.json names and may be used. `dropped` lists the entries left
+ * out: `position` in the file (from 1), `id` when it is a valid one, `reason`
+ * ('id' | 'reserved' | 'duplicate' | 'tokenEnv' | 'org'). Never the value that
+ * was wrong: it may be a token pasted into the wrong place.
+ */
 export function loadAccounts(dataDir) {
   const fallback = { thresholds: { ...DEFAULT_THRESHOLDS }, staleMinutes: DEFAULT_STALE_MINUTES, probeModel: DEFAULT_PROBE_MODEL, accounts: [{ id: 'konto1', label: 'Konto 1', tokenEnv: null }], configured: false };
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(accountsPath(dataDir), 'utf8'));
   } catch {
-    return { ...fallback, stripEnv: [] };
+    return { ...fallback, stripEnv: [], dropped: [] };
   }
   // Every syntactically valid tokenEnv in the file, including those of
   // dropped or duplicate entries: a session on one account must never inherit
@@ -57,10 +63,14 @@ export function loadAccounts(dataDir) {
     .filter((name) => typeof name === 'string' && ENV_NAME_RE.test(name)))];
   const seen = new Set();
   const accounts = [];
-  for (const a of Array.isArray(raw?.accounts) ? raw.accounts : []) {
-    if (!a || typeof a.id !== 'string' || !ID_RE.test(a.id) || RESERVED_RE.test(a.id) || seen.has(a.id)) continue;
+  const dropped = [];
+  for (const [i, a] of (Array.isArray(raw?.accounts) ? raw.accounts : []).entries()) {
+    const drop = (reason) => dropped.push({ position: i + 1, id: reason === 'id' ? null : a.id, reason });
+    if (!a || typeof a.id !== 'string' || !ID_RE.test(a.id)) { drop('id'); continue; }
+    if (RESERVED_RE.test(a.id)) { drop('reserved'); continue; }
+    if (seen.has(a.id)) { drop('duplicate'); continue; }
     const tokenEnv = a.tokenEnv === null || a.tokenEnv === undefined ? null : a.tokenEnv;
-    if (tokenEnv !== null && (typeof tokenEnv !== 'string' || !ENV_NAME_RE.test(tokenEnv))) continue;
+    if (tokenEnv !== null && (typeof tokenEnv !== 'string' || !ENV_NAME_RE.test(tokenEnv))) { drop('tokenEnv'); continue; }
     const entry = { id: a.id, label: typeof a.label === 'string' && a.label.trim() ? a.label.trim() : a.id, tokenEnv };
     // org: the organization id (or a prefix of it) this account is. Needed for
     // /login accounts when the data dir is shared between machines that are
@@ -68,13 +78,13 @@ export function loadAccounts(dataDir) {
     // A configured but malformed org drops the account: silently unbinding it
     // would let it run under whatever login the machine has.
     if (a.org !== null && a.org !== undefined) {
-      if (typeof a.org !== 'string' || !ORG_RE.test(a.org.toLowerCase())) continue;
+      if (typeof a.org !== 'string' || !ORG_RE.test(a.org.toLowerCase())) { drop('org'); continue; }
       entry.org = a.org.toLowerCase();
     }
     seen.add(a.id);
     accounts.push(entry);
   }
-  if (accounts.length === 0) return { ...fallback, stripEnv };
+  if (accounts.length === 0) return { ...fallback, stripEnv, dropped };
   const t = raw?.thresholds ?? {};
   return {
     thresholds: {
@@ -87,6 +97,7 @@ export function loadAccounts(dataDir) {
     accounts,
     configured: true,
     stripEnv,
+    dropped,
   };
 }
 

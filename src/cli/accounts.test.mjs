@@ -78,6 +78,39 @@ describe('an accounts.json that cannot be used', () => {
   });
 });
 
+describe('an account accounts.json names but kaprek leaves out', () => {
+  const opts = () => ({ dataDir, env: {}, envFile: null, loginOrg: null, log });
+  const list = async (accounts) => {
+    fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts }));
+    lines = [];
+    expect(await runAccountsCommand([], opts())).toBe(0);
+    return lines.join('\n');
+  };
+
+  it('is listed with the reason when its org is misspelled', async () => {
+    const text = await list([{ id: 'konto1', tokenEnv: null }, { id: 'konto2', tokenEnv: 'CLAUDE_TOKEN_KONTO2', org: '0a1b2c3x' }]);
+    expect(text).toMatch(/^Weggelassen: konto2 – org muss .*Organisations-ID/m);
+    expect(text).toMatch(/^Nächste Session: konto1/m);
+  });
+
+  it('is listed too when no account is left', async () => {
+    const text = await list([{ id: 'konto2', tokenEnv: null, org: '0a1b2c3x' }]);
+    expect(text).toMatch(/^Weggelassen: konto2 – org muss/m);
+    expect(text).toMatch(/nennt kein gültiges Konto/);
+  });
+
+  it('has a reason for every other mistake, and what stood in the wrong place is not printed', async () => {
+    const text = await list([{ id: 'konto1' }, { id: 'konto1' }, { id: 'con' }, { id: 'Konto 2 SECRET' }, { id: 'konto3', tokenEnv: 'sk-ant-oat01-SECRET' }]);
+    expect(text.split('\n').filter((l) => l.startsWith('Weggelassen'))).toEqual([
+      expect.stringMatching(/^Weggelassen: konto1 – id gibt es/),
+      expect.stringMatching(/^Weggelassen: con – id ist ein Gerätename/),
+      expect.stringMatching(/^Weggelassen: Eintrag 4 – id fehlt oder ist ungültig/),
+      expect.stringMatching(/^Weggelassen: konto3 – tokenEnv muss/),
+    ]);
+    expect(text).not.toContain('SECRET');
+  });
+});
+
 describe('pick --json reports how this machine reaches the account', () => {
   it('tokenEnv is null when the account is this machine\'s /login', async () => {
     fs.writeFileSync(accountsPath(dataDir), JSON.stringify({ accounts: [{ id: 'konto1', tokenEnv: 'CLAUDE_TOKEN_KONTO1', org: '0a1b2c3d' }] }));
