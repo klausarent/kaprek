@@ -48,59 +48,147 @@ const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]{16,}/g;
 // (see the note on false positives above). Whatever stands in front of the
 // keyword (GITHUB_TOKEN, X-API-KEY) needs no matching, it is kept either way.
 // The suffix is capped so that a megabyte of TOKENTOKENTOKEN… stays linear.
+//
+// What stays readable on purpose is listed in the README under Privacy. Keep
+// the two together: a gap that is not named there is a broken promise.
 const SECRET_NAME = '(?:TOKEN(?!IZ)|SECRET(?!AR)|API[_-]?KEY|PASSWORD(?!LESS)|PASSWD)[A-Z0-9_-]{0,40}';
 const SECRET_NAME_END_RE = new RegExp(`${SECRET_NAME}$`);
-// Groups: name, quote after the name, blanks, sign, blanks, line break.
-// Quotes may carry backslashes: JSON inside JSON inside a transcript.
+const BLANKS = '[ \\t\\u00a0]*';
+// const TOKEN: string = "…", TOKEN: str = "…", var TOKEN string = "…"
+// The blanks before it belong to the sign: twice in a row they are quadratic.
+const TYPE = "(?:(?::[ \\t]*)?&?(?:'static )?(?:Optional\\[str\\]|Final(?:\\[str\\])?|SecretStr|[Ss]tring|str|any|bytes)(?: ?\\| ?(?:null|undefined|None))?[ \\t]*(?==(?!=)))?";
+// Name and value as two entries: "name": "TOKEN", "value": "…", in YAML too.
+const VALUE_KEY = `(?:,|\\r?\\n|\\\\{1,7}[rn])(?:\\s|\\\\{1,7}[nrt]){0,40}\\\\{0,7}["']?[Vv]alue\\\\{0,7}["']?[ \\t]*:`;
+// Groups: name, quote after the name, blanks, sign, blanks, line break (after
+// the | or > of a YAML block, too). Quotes may carry backslashes: JSON inside
+// JSON inside a transcript.
 const ASSIGNMENT_RE = new RegExp(
-  `(${SECRET_NAME})(\\\\{0,7}["'\`]\\]?|\\*\\*)?([ \\t]*)(=>|={1,3}|:=|:(?!:))((?:\\*\\*)?[ \\t]*)(\\r?\\n[ \\t]*)?`,
+  `(${SECRET_NAME})(\\\\{0,7}["'\`]\\]?|\\*\\*)?(${BLANKS})${TYPE}(=>|={1,3}|:=|(?:\\?\\??|\\|\\||&&|\\+)=|\\?:|:(?!:)|${VALUE_KEY})((?:\\*\\*)?${BLANKS})((?:[|>][-+\\d]{0,2}[ \\t]*)?\\r?\\n[ \\t]*|[|>][-+\\d]{0,2}(?:\\\\{1,7}r)?\\\\{1,7}n[ \\t]*)?`,
   'g',
 );
 const OPENING_QUOTE_RE = /(\\{0,7})(["'`])/y;
-// Inside an unquoted value a quote belongs to the value (pa"ss), unless what
-// follows says that something AROUND the value ends here.
-const CLOSING_QUOTE_RE = /\\{0,7}["'`](?=[\s,;:)\]}]|\\{1,8}[nrt]|$)/y;
+// What can follow the quote that ends a string around the value …
+const AFTER_QUOTE_RE = /[\s,;:)\]}]|\\{1,8}[nrt]|$/y;
+// … and, more narrowly, what follows it in JSON or code. Decides when the
+// value before the quote would be too short: pa",ss1 is a password.
+const NEXT_ENTRY_RE = /(?:[)\]};,]*(?:\s|\\{1,8}[nrt]|$)|[)\]};,]+\\{0,7}["'`]|[)\]}]*[,:](?:\\{0,7}["'`]|[[{]|-?\d[\d.eE+-]*(?=[,}\]\s]|$)|(?:true|false|null)\b|[A-Za-z_]\w*[=:])|[)\]};,]*\??\.[A-Za-z]{2,60}\()/y;
 const JSON_NUMBER_RE = /-?\d{1,40}(?:\.\d{1,40})?(?=[,}\]])/y;
 // Points at a secret without being one.
-const REFERENCE_RE = /^(?:\$[A-Z_][A-Z0-9_]*|\$\{\w+\}|\$\{\{[^{}]*\}\}|\$env:\w+|%[A-Z_][A-Z0-9_]*%|<[^<>]*>|(?:process\.env|import\.meta\.env)\.\w+[,;)]*)$/;
+const REFERENCE_RE = /^(?:\$[A-Z_][A-Z0-9_]*[,;)]*|\$\{\w+\}|\$\{\{[^{}]*\}\}|\$env:\w+|%[A-Z_][A-Z0-9_]*%|<[^<>\d]*>|(?:process\.env|import\.meta\.env)\.\w+[,;)]*)$/;
+const COMMAND_RE = /\$\([A-Za-z][^\r\n]{0,200}?\)(?=[\s;,"'`\\)]|$)/y;
 const NO_VALUE_RE = /^(?:undefined|required|optional|disabled|enabled|string|number|boolean)[.,;:!?)]*$/i;
 // A count: MAX_TOKENS=200000000, TOKEN_LIMIT: 12_000_000.
 const COUNT_NAME_RE = /^TOKEN(?:S|S?_(?:COUNT|LIMIT|BUDGET|USAGE|TTL))$/;
 const COUNT_RE = /^\d[\d.,_]*[;)}\]]*$/;
-// After a bare name with blanks around the sign: a word of a sentence
-// ("SECRET: Zugangsdaten liegen im Tresor"), a call (TOKEN = readToken(file)),
-// a property (TOKEN = config.token).
 const WORD_RE = /^\p{L}[\p{L}-]*[.,;:!?)]*$/u;
-const CALL_RE = /^(?:new$|await$|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\()/;
-const PROPERTY_RE = /^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+[.,;)]*$/;
+// The three below only count after a bare name with blanks around the sign.
+//
+// "SECRET: Zugangsdaten liegen im Tresor": two more words, or one that ends
+// the sentence. `PASSWORD: Sommerferien # prod` is none.
+const SENTENCE_RE = /\p{L}[\p{L}-]*[.,;:!?)]*[ \t]+\p{L}[\p{L}'-]*(?:[.!?]+(?=[\s"'`\\]|$)|[,;]?[ \t]+\p{L}[\p{L}'-]*[.,;:!?)]*(?=[\s"'`\\]|$))/uy;
+// TOKEN = readToken(file), TOKEN = os.getenv("X"). A password holds a ( as
+// well, so the first argument has to look like one and the call has to end.
+const CALL_END = '\\)(?=[;,.)\\]}]{0,4}(?:[\\s"\'`\\\\]|$)|\\??\\.[A-Za-z_$][\\w$]{0,60}[(;,)\\s])';
+const NAME_IN_CODE = '[A-Za-z_$][\\w$]{0,60}';
+const CALL_RE = new RegExp(
+  `(?:[A-Za-z_$][\\w$]{2,60}|${NAME_IN_CODE}(?:\\??\\.${NAME_IN_CODE}){1,8})\\((?:${CALL_END}|(?:\\\\{0,7}["'\`][^"'\`\\\\\\r\\n]{0,200}\\\\{0,7}["'\`]|${NAME_IN_CODE}(?:\\??\\.${NAME_IN_CODE}){0,8}|\\d{1,9}|[[{])(?:${CALL_END}|[,([{:+][^\\s]{0,200}?${CALL_END}|,?[ \\t][^\\r\\n]{0,200}?\\)))`,
+  'y',
+);
+// TOKEN = config.token. `sommer.ferien` is a password.
+const PROPERTY_RE = /(?:this|self|process|config|cfg|conf|settings|options|opts|params|props|args|env|ctx|context|req|request|res|response|secrets|vars|credentials|creds)(?:\??\.[A-Za-z_$]{1,60}){1,8}[.,;)]{0,3}(?=[\s"'`\\]|$)/y;
+// Behind const, let and the like nothing unquoted is a password.
+const DECLARED_RE = /(?:^|[^\w$])(?:const|let|var|val|final)\s+(?:[\w<>[\].]+\s+)?[\w$]*$/;
+const DECLARED_CODE_RE = /[A-Za-z_$][\w$]{0,60}(?:\??\.[A-Za-z_$][\w$]{0,60}){0,8}(?:\(|(?<=\.[A-Za-z_$]{1,60})[.,;)]{0,3}(?=[\s"'`\\]|$))/y;
 
 const NAME_BEFORE_RE = /[\w.-]*$/;
+
+/** Does the sticky regex `re` match at `i`? */
+function matchesAt(re, str, i) {
+  re.lastIndex = i;
+  return re.test(str);
+}
 
 /** True for what a secret's name can hold without it being a secret: a reference, a count, a type name. */
 function isHarmlessValue(name, value) {
   return REFERENCE_RE.test(value) || NO_VALUE_RE.test(value) || (COUNT_NAME_RE.test(name) && COUNT_RE.test(value));
 }
 
-/** End of the unquoted run starting at i: the next blank, or the quote that closes something around it. */
-function runEnd(str, i) {
-  for (; i < str.length; i++) {
+const QUOTES = '"\'`';
+
+/**
+ * Bit for a quote behind `slashes` backslashes. JSON escaping turns " into \"
+ * into \\\": the level is the number of ones at the end of the count, and the
+ * pairs before them belong to the text.
+ */
+function quoteBit(quote, slashes) {
+  let level = 0;
+  for (; slashes & 1; slashes >>= 1) level += 1;
+  return 1 << (QUOTES.indexOf(quote) * 5 + Math.min(level, 4));
+}
+
+/**
+ * Which quotes are open in the current line. Only an open one can end
+ * something AROUND a value; any other belongs to the value (pa"ss). Moves
+ * forward only, so a long line is read once.
+ */
+class OpenQuotes {
+  open = 0;
+  pos = 0;
+  constructor(str) {
+    this.str = str;
+  }
+  /** Reads up to `end`, starting at `from` if that is further: what lies between belongs to a value. */
+  read(end, from = this.pos) {
+    const { str } = this;
+    let slashes = 0;
+    for (let i = Math.max(from, this.pos); i < end; i++) {
+      const c = str.charCodeAt(i);
+      if (c === 92) {
+        slashes += 1;
+        continue;
+      }
+      if (c === 10 || c === 13) this.open = 0;
+      // The apostrophe of a word ("don't") opens nothing.
+      else if (c === 34 || c === 96 || (c === 39 && !(/\p{L}/u.test(str[i - 1] ?? '') && /\p{L}/u.test(str[i + 1] ?? '')))) this.open ^= quoteBit(str[i], slashes);
+      slashes = 0;
+    }
+    this.pos = Math.max(end, this.pos);
+  }
+}
+
+/**
+ * End of the unquoted value starting at `start`: the next blank, or the quote
+ * that closes something around it. `from` is the place to look from on, when
+ * the value began before with a string.
+ */
+function runEnd(str, start, open, from = start) {
+  let slashes = 0;
+  for (let i = from; i < str.length; i++) {
     const c = str.charCodeAt(i);
     if (c <= 32 || c === 160) return i;
-    if (c === 92 || c === 34 || c === 39 || c === 96) { // \ " ' `
-      CLOSING_QUOTE_RE.lastIndex = i;
-      if (CLOSING_QUOTE_RE.test(str)) return i;
+    if (c === 92) {
+      slashes += 1;
+      continue;
     }
+    if ((c === 34 || c === 39 || c === 96) && open & quoteBit(str[i], slashes)) {
+      let own = 0; // backslashes that escape the quote; the pairs before them are the value's
+      for (let rest = slashes; rest & 1; rest >>= 1) own = own * 2 + 1;
+      const end = i - own;
+      if (matchesAt(end - start < 6 ? NEXT_ENTRY_RE : AFTER_QUOTE_RE, str, i + 1)) return end;
+    }
+    slashes = 0;
   }
-  return i;
+  return str.length;
 }
 
 /**
  * Index where the string ends that was opened by `quote` behind `depth`
- * backslashes, or -1 when the line ends first. Every level of JSON escaping
+ * backslashes, or -1 when it does not: the line ends first, or something
+ * around it does (`open`). Every level of JSON escaping
  * turns \" into \\\", so more backslashes than the opening quote had mean a
  * quote inside the value, unless they are pairs belonging to the value.
  */
-function closingQuote(str, i, quote, depth) {
+function closingQuote(str, i, quote, depth, open) {
   let slashes = 0;
   for (; i < str.length; i++) {
     const c = str[i];
@@ -109,7 +197,8 @@ function closingQuote(str, i, quote, depth) {
       continue;
     }
     if (c === '\n' || c === '\r') return -1;
-    if (c === quote && (slashes <= depth || ((slashes - depth) / (depth + 1)) % 2 === 0)) return i - Math.min(slashes, depth);
+    if (c === quote && (slashes === depth || (slashes > depth && ((slashes - depth) / (depth + 1)) % 2 === 0))) return i - depth;
+    if ((c === '"' || c === "'" || c === '`') && open & quoteBit(c, slashes) && matchesAt(NEXT_ENTRY_RE, str, i + 1)) return -1;
     slashes = 0;
   }
   return -1;
@@ -121,14 +210,23 @@ function closingQuote(str, i, quote, depth) {
  * how the value BEGINS comes before runEnd(): the search then goes on inside
  * the value, and measuring the same megabyte again each time is quadratic.
  */
-function secretSpan(str, m) {
-  const [whole, name, nameQuote, before, sign, after, newline] = m;
-  const at = m.index + whole.length;
+function secretSpan(str, m, quotes) {
+  const [whole, name, nameQuote, before, sign, after] = m;
+  const colon = sign.endsWith(':');
+  const twoEntries = sign.length > 3; // "name": "TOKEN", "value": …
+  let at = m.index + whole.length;
+  let newline = m[6];
+  const block = colon && newline !== undefined && /^[|>]/.test(newline);
+  if (newline !== undefined && !colon && !/^\r?\n/.test(newline)) {
+    at -= newline.length; // PASSWORD=|\n1x: only YAML has blocks
+    newline = undefined;
+  }
   OPENING_QUOTE_RE.lastIndex = at;
   const open = OPENING_QUOTE_RE.exec(str);
   // An empty variable: the next line is not its value, unless it is a string
   // (wrapped code). "TOKEN:" on a line of its own does have it there.
-  if (newline && sign !== ':' && !open) return null;
+  if (newline && !colon && !open) return null;
+  quotes.read(at);
   if (open) {
     const start = at + open[0].length;
     // `TOKEN=` in prose, "TOKEN=" + value in code: the quote ends what began
@@ -136,18 +234,22 @@ function secretSpan(str, m) {
     const from = NAME_BEFORE_RE.exec(str.slice(Math.max(0, m.index - 60), m.index))[0].length;
     if (!nameQuote && str.slice(Math.max(0, m.index - from - open[0].length), m.index - from) === open[0]) {
       if (open[2] === '`' || !/\w/.test(str[start] ?? '')) return null;
-      const end = runEnd(str, start);
+      quotes.read(start);
+      const end = runEnd(str, start, quotes.open);
       return end - start >= 6 ? [start, end] : null;
     }
-    const close = closingQuote(str, start, open[2], open[1].length);
+    const close = closingQuote(str, start, open[2], open[1].length, quotes.open);
     if (close < 0) {
-      const end = runEnd(str, start);
+      quotes.read(start, start); // opened nothing
+      const end = runEnd(str, start, quotes.open);
       return end - start >= 6 ? [start, end] : null;
     }
     const next = close + open[0].length;
-    // Shell glues "ab"cd together. Whatever ends a value does not.
-    if (open[2] !== '`' && next < str.length && !/[\s,;:)\]}&|<>.\\]/.test(str[next])) {
-      const end = runEnd(str, next);
+    // Shell glues "ab"cd together. Whatever ends a value does not, unless the
+    // value were too short then: "a",b1cd is a password that begins with a quote.
+    const goesOn = close - start < 6 ? !matchesAt(NEXT_ENTRY_RE, str, next) : next < str.length && !/[\s,;:)\]}&|<>.\\]/.test(str[next]);
+    if (goesOn) {
+      const end = runEnd(str, start, quotes.open, next);
       if (end > next && end - at >= 8) return [at, end];
     }
     const value = str.slice(start, close);
@@ -155,7 +257,7 @@ function secretSpan(str, m) {
     return [start, close];
   }
 
-  if (/^\$\([A-Za-z]/.test(str.slice(at, at + 3))) return null;
+  if (matchesAt(COMMAND_RE, str, at)) return null;
   if (nameQuote && nameQuote !== '**') {
     // JSON: a nested object is searched on its own, a number ends at the comma.
     if (str[at] === '[' || str[at] === '{') return null;
@@ -164,31 +266,35 @@ function secretSpan(str, m) {
     // It becomes a string, in the quotes its name has.
     if (number) return number.length < 8 || isHarmlessValue(name, number) ? null : [at, at + number.length, nameQuote.replace(']', '')];
   }
-  const end = runEnd(str, at);
+  const blanks = before + after !== '';
+  const bare = !/[A-Z0-9_]/.test(str[m.index - 1] ?? '');
+  if (!twoEntries && !block && (newline || (bare && blanks))) {
+    if (matchesAt(CALL_RE, str, at) || matchesAt(PROPERTY_RE, str, at)) return null;
+    if (colon && matchesAt(SENTENCE_RE, str, at)) return null;
+    if (matchesAt(DECLARED_CODE_RE, str, at) && DECLARED_RE.test(str.slice(Math.max(0, m.index - 80), m.index))) return null;
+  }
+  const end = runEnd(str, at, quotes.open);
   if (end - at < 6) return null;
   const value = str.slice(at, end);
   // "PASSWORD: secure" may be a sentence, "PASSWORD: hunter2" is not.
-  if (end - at < 8 && before + after !== '' && !/\d/.test(value)) return null;
-  if (isHarmlessValue(name, value)) return null;
-  const bare = !/[A-Z0-9_]/.test(str[m.index - 1] ?? '');
-  if (newline || (bare && before + after !== '')) {
-    if (CALL_RE.test(value) || PROPERTY_RE.test(value)) return null;
-    if (WORD_RE.test(value) && /^[ \t]*\S/.test(str.slice(end, end + 200))) return null;
-  }
-  return [at, end];
+  if (end - at < 8 && blanks && WORD_RE.test(value)) return null;
+  return isHarmlessValue(name, value) ? null : [at, end];
 }
 
 /** Redacts the values assigned to a secret's name. Name, sign and quotes stay, so JSON stays JSON. */
 function redactAssignments(str) {
   let out = '';
   let done = 0;
+  const quotes = new OpenQuotes(str);
   ASSIGNMENT_RE.lastIndex = 0;
   for (let m; (m = ASSIGNMENT_RE.exec(str)); ) {
-    const span = secretSpan(str, m);
+    const span = secretSpan(str, m, quotes);
     if (!span) continue;
     const [start, end, quote = ''] = span;
     out += `${str.slice(done, start)}${quote}[REDACTED]${quote}`;
     done = end;
+    quotes.read(start);
+    quotes.read(end, end);
     ASSIGNMENT_RE.lastIndex = done;
   }
   return done === 0 ? str : out + str.slice(done);
@@ -235,16 +341,18 @@ export function redactSecrets(str) {
 
 /**
  * redactSecrets() for a parsed JSON value: every string in it, the keys too,
- * the shape stays. A string under a secret's name ({"API_KEY": "…"}) goes as
- * well, although name and value are two strings here.
+ * the shape stays. A string under a secret's name ({"API_KEY": "…"} or
+ * {"name": "API_KEY", "value": "…"}) goes as well, although name and value are
+ * two strings here.
  */
 export function redactJson(value) {
   if (typeof value === 'string') return redactSecrets(value);
   if (Array.isArray(value)) return value.map(redactJson);
   if (value === null || typeof value !== 'object') return value;
+  const entryName = value.name ?? value.Name ?? value.key;
   return Object.fromEntries(Object.entries(value).map(([key, v]) => {
     const long = typeof v === 'string' ? v.length >= 6 : typeof v === 'number' && String(v).length >= 8;
-    const name = long ? SECRET_NAME_END_RE.exec(key)?.[0] : undefined;
+    const name = long ? SECRET_NAME_END_RE.exec(/^value$/i.test(key) ? entryName : key)?.[0] : undefined;
     return [redactSecrets(key), name && !isHarmlessValue(name, String(v)) ? '[REDACTED]' : redactJson(v)];
   }));
 }

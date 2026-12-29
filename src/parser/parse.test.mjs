@@ -296,6 +296,18 @@ test.each(['TOKEN', 'SECRET', 'API_KEY', 'PASSWORD', 'APIKEY', 'PASSWD', 'MY_TOK
       (v) => `**${name}:** ${v}`,
       (v) => `env["${name}"] = "${v}"`,
       (v) => `echo '${name}='${v}`,
+      (v) => `${name} ?= ${v}`,
+      (v) => `${name} ||= '${v}'`,
+      (v) => `${name} ??= '${v}'`,
+      (v) => `${name} += "${v}"`,
+      (v) => `const ${name}: string = "${v}";`,
+      (v) => `${name}: str = "${v}"`,
+      (v) => `${name}: |\n  ${v}\nport: 1`,
+      (v) => `${name}: >-\r\n  ${v}`,
+      (v) => `- name: ${name}\n  value: ${v}`,
+      (v) => `{"name": "${name}", "value": "${v}"}`,
+      (v) => JSON.stringify({ body: `- name: ${name}\n  value: "${v}"\n${name}: |\n  ${v}` }),
+      (v) => `${name}:\u00a0${v}`,
       (v) => `{"${name}":"${v}","port":1}`,
       (v) => `{ "${name}" : "${v}" }`,
       (v) => JSON.stringify({ command: `export ${name}=${v}`, cwd: 'x' }),
@@ -313,6 +325,86 @@ test('redactSecrets: a quoted value goes completely, blanks and escaped quotes i
   expect(JSON.parse(JSON.parse(redactSecrets(nested)).body)).toEqual({ PASSWORD: '[REDACTED]', port: 1 });
   expect(redactSecrets('PASSWORD="ab"cdefg12 ls')).toBe('PASSWORD=[REDACTED] ls');
   expect(redactSecrets('PASSWORD="never12closed ls')).toBe('PASSWORD="[REDACTED] ls');
+});
+
+// Reported against 0.12.0: a quote within the first six characters ended the
+// value, was then "too short", and the whole password stayed readable.
+test.each([
+  'ki$R":k%qiYgWZZ*',
+  'ryK5t",@Y+q*.H{1',
+  'a"b,cdefgh1234',
+  "ab',cd;efgh1234",
+  '"rJ<#ORN1q<Dz#~+',
+  '"a",b1cdefgh234',
+  '`]`FgQA7~y#Zle9x',
+  "'x':b1cdefgh234",
+])('redactSecrets: a password holding a quote goes completely: %s', (password) => {
+  for (const name of ['TOKEN', 'DB_PASSWORD']) {
+    for (const build of [(v) => `${name}=${v}`, (v) => `export ${name}=${v} && run`, (v) => `${name}: ${v}`]) {
+      const out = redactSecrets(build(password));
+      // An opening quote may stay in front of the marker.
+      expect(out.replace(/["'`]\[REDACTED\]/, '[REDACTED]')).toBe(build('[REDACTED]'));
+      const inJson = redactSecrets(JSON.stringify({ c: build(password), p: 1 }));
+      expect(JSON.parse(inJson)).toEqual({ c: out, p: 1 });
+    }
+  }
+});
+
+test('redactSecrets: random passwords leave nothing readable and JSON stays JSON', () => {
+  let seed = 7;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return Math.floor((seed / 0x80000000) * n);
+  };
+  let readable = 0;
+  for (let i = 0; i < 20_000; i++) {
+    let password = '';
+    for (let k = 0; k < 16; k++) password += String.fromCharCode(33 + random(94));
+    if (!redactSecrets(`DB_PASSWORD=${password}`).includes('[REDACTED]')) readable += 1;
+    const line = JSON.stringify({ c: `export TOKEN=${password}`, body: JSON.stringify({ c: `PASSWORD: ${password}\nport: 1` }), p: 1 });
+    const out = JSON.parse(redactSecrets(line));
+    expect(out.p, line).toBe(1);
+    expect(Object.keys(JSON.parse(out.body)), line).toEqual(['c']);
+  }
+  // `$ABC` or `"a","…` can come up by chance and is then left alone.
+  expect(readable).toBeLessThanOrEqual(2);
+});
+
+test.each([
+  ['PASSWORD: Sommerferien # prod', 'PASSWORD: [REDACTED] # prod'],
+  ['PASSWORD: Sommerferien', 'PASSWORD: [REDACTED]'],
+  ['PASSWORD: Xk(9sd82mKqLp', 'PASSWORD: [REDACTED]'],
+  ['PASSWORD: LeeK9Ww(NyXKUYdd # prod', 'PASSWORD: [REDACTED] # prod'],
+  ['PASSWORD: sommer.ferien', 'PASSWORD: [REDACTED]'],
+  ['API_KEY = abcdefghijklmnop  # test', 'API_KEY = [REDACTED]  # test'],
+  ['PASSWORD=<abcd1234>', 'PASSWORD=[REDACTED]'],
+])('redactSecrets: looks like code or prose, is a password: %s', (text, expected) => {
+  expect(redactSecrets(text)).toBe(expected);
+});
+
+// The README names these under Privacy. A change here is a change there.
+test.each([
+  'password=zq81Kw07xT',
+  'DB_PASS=zq81Kw07xT',
+  'PASSWORD=ab12c',
+  'PASSWORD: geheim!',
+  'PASSWORD: Sommerferien und dann mehr',
+  'PASSWORD: Sommerferien vorbei.',
+  'PASSWORD=$ECRETWORD',
+  'PASSWORD="$(abc1234)"',
+  'PASSWORD = config.sommerferien',
+  'PASSWORD = readFrom(sommer)',
+  'ENV TOKEN zq81Kw07xT',
+  '<TOKEN>zq81Kw07xT</TOKEN>',
+  '"TOKEN": ["zq81Kw07xT"]',
+  '"TOKEN": {"value": "zq81Kw07xT"}',
+])('redactSecrets: known gap, named in the README: %s', (text) => {
+  expect(redactSecrets(text)).toBe(text);
+});
+
+test('redactSecrets: an unquoted value ends at the first blank', () => {
+  expect(redactSecrets('PASSWORD=zq81Kw07xT rest of it')).toBe('PASSWORD=[REDACTED] rest of it');
+  expect(redactSecrets('TOKEN: |\n  zq81Kw07xT\n  second12line')).toBe('TOKEN: |\n  [REDACTED]\n  second12line');
 });
 
 test('redactSecrets: a short password is redacted, a number under a JSON name stays valid JSON', () => {
@@ -333,6 +425,10 @@ test.each([
   'token = readToken(file)',
   'const TOKEN = readToken(file);',
   'const TOKEN = config.token;',
+  'const TOKEN = tokens.current;',
+  'TOKEN = os.getenv("X")',
+  'const TOKEN = "a".repeat(64);',
+  'const TOKEN: string = readToken(file, "x");',
   'TOKEN: string;',
   'if (TOKEN === undefined) return;',
   'TOKEN::parseSomething',
@@ -354,9 +450,9 @@ test.each([
 
 test('redactSecrets: a line of 3 MB is no way to stall it', () => {
   const size = 3 * 1024 * 1024;
-  const units = ['x', ' ', '"', '\\', 'TOKEN', 'TOKEN ', 'TOKEN=', 'TOKEN="', 'TOKEN=\\"', 'TOKEN=$(', 'TOKEN=<', 'TOKEN"=[', 'TOKEN"=1,', 'TOKEN:"$(x', 'TOKEN: f('];
+  const units = ['x', ' ', '"', '\\', 'TOKEN', 'TOKEN ', 'TOKEN=', 'TOKEN="', 'TOKEN=\\"', 'TOKEN=$(', 'TOKEN=<', 'TOKEN"=[', 'TOKEN"=1,', 'TOKEN:"$(x', 'TOKEN: f(', 'TOKEN = f(a ', 'TOKEN="a",', 'TOKEN: ab ab ', 'const TOKEN: str = ', '"TOKEN","value":'];
   for (const unit of units) {
-    for (const start of ['', 'TOKEN=', 'TOKEN: "']) {
+    for (const start of ['', 'TOKENS', 'TOKEN=', 'TOKEN: "']) {
       const line = start + unit.repeat(Math.ceil(size / unit.length));
       const before = performance.now();
       redactSecrets(line);
@@ -373,6 +469,7 @@ test('redactJson: strings, keys and values under a secret name; the shape stays'
     env: { API_KEY: '[REDACTED]', MAX_TOKENS: 200000000, PORT: 8080 },
     list: ['PASSWORD=[REDACTED]', null, true],
   });
+  expect(redactJson([{ name: 'API_KEY', value: VALUE }, { Name: 'PORT', Value: VALUE }])).toEqual([{ name: 'API_KEY', value: '[REDACTED]' }, { Name: 'PORT', Value: VALUE }]);
   expect(redactJson(null)).toBe(null);
 });
 
