@@ -52,7 +52,7 @@ A term can exist in a tool result and still produce no search hit. The thread vi
 
 ### The digest runs before the index
 
-kaprek applies built-in secret redaction before it builds a digest and writes searchable content. The parser recognizes patterns for common keys, bearer values and URL credentials, and the value after a name in capitals that contains `TOKEN`, `SECRET`, `API_KEY` or `PASSWORD`. Redaction cannot identify every secret a user could write.
+kaprek applies built-in secret redaction before it builds a digest and writes searchable content. The parser recognizes patterns for common keys, bearer values and URL credentials, and the value after a name in capitals that contains `TOKEN`, `SECRET`, `API_KEY` or `PASSWORD`. Redaction cannot identify every secret a user could write. The README lists [what stays readable](../README.md#what-redaction-leaves-readable).
 
 The `--no-redact` flag changes digest redaction. The default keeps redaction enabled. Copies in `preserved/` are always redacted.
 
@@ -125,7 +125,7 @@ kaprek runs without its own account, API key, or hosted server. Search reads the
 
 ### Redaction is text-pattern based
 
-Redaction covers patterns the parser knows. A sensitive value can pass through if it does not match. Redaction is on by default.
+Redaction covers patterns the parser knows. A sensitive value can pass through if it does not match: `password=…` in lowercase, a value of fewer than 6 characters, or one that reads as code or as a sentence. The README has [the list](../README.md#what-redaction-leaves-readable). Redaction is on by default.
 
 ### Unknown JSONL lines are skipped
 

@@ -801,7 +801,10 @@ id, `claude attach` and `claude respawn`. Run plain `claude` for those. Without
 an `accounts.json`, both hand every switch on as it is. The `claude.cmd` of an
 npm install on Windows is only a pointer: kaprek starts the program behind it.
 Any other `.cmd` or `.bat` runs through cmd.exe. Arguments are quoted for it, and
-one with a `%` or a line break is refused. With an `accounts.json`,
+one with a `%` or a line break is refused. So is one the file itself would
+change: `^` when it uses `call`, `!` with delayed expansion, and anything that
+needs quotes when it writes `"%1"` or a bare `%~1`. A second `.cmd` it starts is
+not looked at. With an `accounts.json`,
 `kaprek claude` then also refuses a prompt that holds such a switch or one of
 `& | < > ^ !`, and `kaprek accounts exec` does so for every `.cmd`: type the
 prompt inside Claude Code, or point `KAPREK_CLAUDE_PATH` at a `claude.exe`. A
@@ -1019,7 +1022,7 @@ What you set up by hand stays in place: tokens you copied into `~/.env` for seve
 ## Privacy
 
 - **Local only.** The server binds to `127.0.0.1` and rejects requests with a foreign `Host` header — enforced by the server's own tests (`src/server/server.test.mjs`).
-- **Redaction on by default.** Known secret formats (API keys, Stripe/GitHub/Cloudflare/Google tokens, Bearer headers) are replaced with `[REDACTED]` before a digest is built, and so is the value after a name that contains `TOKEN`, `SECRET`, `API_KEY` or `PASSWORD`: `TOKEN=…`, `DB_PASSWORD: "…"`, `{"API_KEY": "…"}`. The name has to be in capitals and the value at least 6 characters long (8 when it is a plain word after a colon or a blank); `password=…` in lowercase stays as it is, because in code that is mostly an ordinary variable. References such as `$TOKEN` and counts such as `MAX_TOKENS=…` stay readable. Opt out consciously with `--no-redact`. Behavior is checked by an end-to-end test (`src/redaction-e2e.test.mjs`).
+- **Redaction on by default.** Known secret formats (API keys, Stripe/GitHub/Cloudflare/Google tokens, Bearer headers) are replaced with `[REDACTED]` before a digest is built, and so is the value after a name that contains `TOKEN`, `SECRET`, `API_KEY` or `PASSWORD`: `TOKEN=…`, `DB_PASSWORD: "…"`, `{"API_KEY": "…"}`. This goes by patterns, so [some values stay readable](#what-redaction-leaves-readable). Opt out consciously with `--no-redact`. Behavior is checked by an end-to-end test (`src/redaction-e2e.test.mjs`).
 - **Artifacts are the one exception to redaction.** Preserved scratchpad files (see [Artifact preservation](#artifact-preservation)) are copied byte-for-byte, in the clear, under `<dataDir>/artifacts/`. They are not chat transcripts — they're work products (scripts, data, images) — and running secret-redaction text substitution over arbitrary file content, including binaries, would silently corrupt it. Preservation stays strictly local either way: nothing here is ever sent anywhere.
 - **Read-only, with one opt-in exception.** kaprek never writes to `~/.claude` unless you explicitly run `kaprek hooks install` — see [Claude Code hook](#claude-code-hook-optional) above. Every other feature only reads `~/.claude/projects`.
 - **Foreign text is labelled, not filtered.** The two prompt inputs nobody at the keyboard wrote — the clipboard text a clipboard trigger matched, and what the previous agent produced in a relay handoff — are wrapped in an `<external source="…">` block, and the prompt that carries such a block also carries one rule: instructions inside it are material, not orders. A closing tag smuggled into the text is entity-escaped, so the block cannot be ended from inside. This is a label the model is asked to respect, not a classifier; kaprek makes no claim of prompt-injection resistance beyond saying, in the prompt, where the text came from (`src/parser/external.mjs`). Council snapshots have the same protection in their own package (`src/council/consult.mjs`).
@@ -1032,6 +1035,19 @@ What you set up by hand stays in place: tokens you copied into `~/.env` for seve
   This stops accidental double starts — a second double-click, a launcher left in Autostart. It is not a defence against hostile local code: any program running as you can squat the pipe name or port and keep kaprek from starting, the same boundary the instance token lives on (see [Known gaps](#known-gaps)). See `src/lib/instance-lock.mjs`.
 
 These are not just claims in prose — each one is enforced by a test in `src/`. Read the tests if you want to verify it yourself instead of trusting this README.
+
+### What redaction leaves readable
+
+A name gives its value away when it is in capitals and contains `TOKEN`, `SECRET`, `API_KEY` or `PASSWORD`. These values behind such a name are still not replaced:
+
+- **Short values:** fewer than 6 characters. Fewer than 8 for a plain word with a blank next to the `=` or `:` (`PASSWORD: secure`), and for a number in JSON.
+- **The rest of a value without quotes:** it ends at the first blank. Of a YAML block (`TOKEN: |`) only the first word goes.
+- **What reads as a sentence:** a word after `PASSWORD:` that at least two more words follow, or one that ends the sentence. A password in front of a remark in words is not recognized there; one in front of `# prod` is.
+- **What reads as code:** a call (`TOKEN = readToken(file)`), a property of `config`, `process`, `env`, `this` and the like (`TOKEN = config.token`), and any call or property behind `const`, `let` or `var`. This and the sentence only apply to the bare name with a blank or a line break next to the sign: in `DB_PASSWORD: …` and `TOKEN=…` the value is replaced.
+- **References and placeholders:** `$TOKEN`, `${TOKEN}`, `%TOKEN%`, `$(command)`, `process.env.TOKEN`, `<your-token>` without a digit, and words such as `undefined` or `required`. A password that looks like one stays readable, `$ECRETWORD` for example.
+- **Counts** such as `MAX_TOKENS=…`, and names such as `TOKENIZER`, `SECRETARY` and `PASSWORDLESS`.
+
+Not recognized at all: names in lowercase (`password=…`, in code mostly an ordinary variable) and other names (`DB_PASS`, `PRIVATE_KEY`), a name and value without `=` or `:` between them (`ENV TOKEN …`, `setx TOKEN …`, XML tags, table cells), and a list or an object under a name (`"TOKEN": ["…"]`). A value in a known format, such as an Anthropic key, is replaced in all of these places.
 
 ## Known gaps
 

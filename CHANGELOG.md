@@ -102,11 +102,15 @@ Changed:
 
 Fixed:
 
-- Redaction covers what the README says: the value after `TOKEN=`, `SECRET=`,
-  `API_KEY=` and `PASSWORD=`, with or without a prefix like `MY_`, in quotes, after
-  a colon and in JSON. The bare names used to stay readable, and so did
-  `"MY_TOKEN": "…"`. Names count only in capitals. The quotes around a value now
-  stay. `MAX_TOKENS=…` and references like `$TOKEN` are left alone.
+- Redaction covers the value after `TOKEN=`, `SECRET=`, `API_KEY=` and
+  `PASSWORD=`, with or without a prefix like `MY_`, in quotes, after a colon, in
+  JSON and in YAML (`TOKEN: |`, `name: TOKEN` with `value:`). The bare names used
+  to stay readable, and so did `"MY_TOKEN": "…"`. The quotes around a value now
+  stay. It still goes by patterns: names in lowercase, values under 6 characters
+  (under 8 for some plain words), references like `$TOKEN`, counts like
+  `MAX_TOKENS=…`, and what reads as code or a sentence after a bare name
+  (`TOKEN = readToken(file)`, `PASSWORD: ask me for it`) stay readable. The README
+  lists the known exceptions under "What redaction leaves readable".
 - A tool call shown while it runs is redacted even when the secret stands before
   another field. It used to be passed on to the browser unredacted then.
 - Sessions already in the search index keep the text they were indexed with. To
@@ -116,7 +120,8 @@ Fixed:
   starts the program behind the `claude.cmd` of an npm install itself, so prompts
   arrive unchanged there. Other `.cmd` and `.bat` files get their arguments
   quoted: an `&` or `|` in one no longer runs as a command. An argument with a
-  `%` or a line break is refused for those.
+  `%` or a line break is refused for those, and so is one the file itself would
+  change (`^` with `call`, `!` with delayed expansion, quotes with `"%1"`).
 - If a request cannot be passed on, the proxy answers 502 for it and keeps
   running.
 - An action you approved for a trigger goes back to the inbox when its turn fails
