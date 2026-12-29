@@ -1040,7 +1040,7 @@ These are not just claims in prose — each one is enforced by a test in `src/`.
 
 A name gives its value away when it is in capitals and contains `TOKEN`, `SECRET`, `API_KEY` or `PASSWORD`. These values behind such a name are still not replaced:
 
-- **Short values:** fewer than 6 characters. Fewer than 8 for a plain word with a blank next to the `=` or `:` (`PASSWORD: secure`), and for a number in JSON.
+- **Short values:** fewer than 6 characters. Fewer than 8 for a plain word with a blank next to the `=` or `:` (`PASSWORD: secure`), and for a number in JSON. A password without quotes around it that itself begins like a short finished string (`"k";"Eg…`) counts as that short string.
 - **The rest of a value without quotes:** it ends at the first blank. Of a YAML block (`TOKEN: |`) only the first word goes.
 - **What reads as a sentence:** a word after `PASSWORD:` that at least two more words follow, or one that ends the sentence. A password in front of a remark in words is not recognized there; one in front of `# prod` is.
 - **What reads as code:** a call (`TOKEN = readToken(file)`), a property of `config`, `process`, `env`, `this` and the like (`TOKEN = config.token`), and any call or property behind `const`, `let` or `var`. This and the sentence only apply to the bare name with a blank or a line break next to the sign: in `DB_PASSWORD: …` and `TOKEN=…` the value is replaced.

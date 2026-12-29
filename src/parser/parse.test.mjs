@@ -378,6 +378,10 @@ test.each([
   ['PASSWORD: sommer.ferien', 'PASSWORD: [REDACTED]'],
   ['API_KEY = abcdefghijklmnop  # test', 'API_KEY = [REDACTED]  # test'],
   ['PASSWORD=<abcd1234>', 'PASSWORD=[REDACTED]'],
+  ['PASSWORD=<=djS=?gpOJ-CFd>', 'PASSWORD=[REDACTED]'],
+  // The quote around the assignment is open, so the one inside looks like its end.
+  ['export "DB_PASSWORD=ab",x9Kq2$mLp"', 'export "DB_PASSWORD=[REDACTED]"'],
+  ['PASSWORD=$(KUZ9^M7s9BC[k)', 'PASSWORD=[REDACTED]'],
 ])('redactSecrets: looks like code or prose, is a password: %s', (text, expected) => {
   expect(redactSecrets(text)).toBe(expected);
 });
@@ -391,6 +395,7 @@ test.each([
   'PASSWORD: Sommerferien und dann mehr',
   'PASSWORD: Sommerferien vorbei.',
   'PASSWORD=$ECRETWORD',
+  'PASSWORD="k";"EgGXng*"Py',
   'PASSWORD="$(abc1234)"',
   'PASSWORD = config.sommerferien',
   'PASSWORD = readFrom(sommer)',
@@ -440,6 +445,7 @@ test.each([
   'TOKEN="${MY_TOKEN}"',
   'TOKEN: ${{ secrets.MY_TOKEN }}',
   'API_KEY=<your-key-here>',
+  'API_KEY=<Dein Schlüssel>',
   'API_KEY = process.env.API_KEY;',
   'TOKEN=$(cat /run/secrets/token)',
   'TOKEN=\nNEXT_LINE=something',

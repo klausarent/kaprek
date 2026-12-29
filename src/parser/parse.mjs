@@ -74,8 +74,8 @@ const AFTER_QUOTE_RE = /[\s,;:)\]}]|\\{1,8}[nrt]|$/y;
 const NEXT_ENTRY_RE = /(?:[)\]};,]*(?:\s|\\{1,8}[nrt]|$)|[)\]};,]+\\{0,7}["'`]|[)\]}]*[,:](?:\\{0,7}["'`]|[[{]|-?\d[\d.eE+-]*(?=[,}\]\s]|$)|(?:true|false|null)\b|[A-Za-z_]\w*[=:])|[)\]};,]*\??\.[A-Za-z]{2,60}\()/y;
 const JSON_NUMBER_RE = /-?\d{1,40}(?:\.\d{1,40})?(?=[,}\]])/y;
 // Points at a secret without being one.
-const REFERENCE_RE = /^(?:\$[A-Z_][A-Z0-9_]*[,;)]*|\$\{\w+\}|\$\{\{[^{}]*\}\}|\$env:\w+|%[A-Z_][A-Z0-9_]*%|<[^<>\d]*>|(?:process\.env|import\.meta\.env)\.\w+[,;)]*)$/;
-const COMMAND_RE = /\$\([A-Za-z][^\r\n]{0,200}?\)(?=[\s;,"'`\\)]|$)/y;
+const REFERENCE_RE = /^(?:\$[A-Z_][A-Z0-9_]*[,;)]*|\$\{\w+\}|\$\{\{[^{}]*\}\}|\$env:\w+|%[A-Z_][A-Z0-9_]*%|<[\p{L}_][\p{L}_ .:/-]*>|(?:process\.env|import\.meta\.env)\.\w+[,;)]*)$/u;
+const COMMAND_RE = /\$\([A-Za-z][\w./-]{0,60}(?:[ \t][^\r\n]{0,200}?)?\)(?=[\s;,"'`\\)]|$)/y;
 const NO_VALUE_RE = /^(?:undefined|required|optional|disabled|enabled|string|number|boolean)[.,;:!?)]*$/i;
 // A count: MAX_TOKENS=200000000, TOKEN_LIMIT: 12_000_000.
 const COUNT_NAME_RE = /^TOKEN(?:S|S?_(?:COUNT|LIMIT|BUDGET|USAGE|TTL))$/;
