@@ -24,6 +24,10 @@ const NODE = ['', 'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"
 const START = 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"';
 const exeShim = [...HEAD, '"%dp0%\\node_modules\\demo\\claude.exe"   %*'];
 const nodeShim = [...HEAD, ...NODE, `${START}  "%dp0%\\node_modules\\demo\\cli.js" %*`];
+// The same from npm 12 on (cmd-shim 9): PATHEXT is set in the last line.
+const NODE_12 = NODE.filter((l) => !l.includes('PATHEXT'));
+const START_12 = 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"';
+const nodeShim12 = [...HEAD, ...NODE_12, `${START_12}  "%dp0%\\node_modules\\demo\\cli.js" %*`];
 
 function write(name, lines) {
   const file = path.join(dir, name);
@@ -43,10 +47,10 @@ describe.skipIf(!windows)('resolveShim: an npm shim', () => {
     expect(resolveCommand(write('claude.cmd', exeShim))).toEqual({ command: exe, argsPrefix: [], useShell: false });
   });
 
-  it('of a script starts node, with the switches of its first line', () => {
+  it.each([['before npm 12', nodeShim, [...NODE, START]], ['of npm 12', nodeShim12, [...NODE_12, START_12]]])('of a script starts node, with the switches of its first line, %s', (_, shim, lines) => {
     const script = target('cli.js');
-    expect(resolveShim(write('claude.cmd', nodeShim))).toEqual({ command: process.execPath, argsPrefix: [script] });
-    const switches = [...HEAD, ...NODE, `${START} --no-warnings --enable-source-maps "%dp0%\\node_modules\\demo\\cli.js" %*`];
+    expect(resolveShim(write('claude.cmd', shim))).toEqual({ command: process.execPath, argsPrefix: [script] });
+    const switches = [...HEAD, ...lines.slice(0, -1), `${lines.at(-1)} --no-warnings --enable-source-maps "%dp0%\\node_modules\\demo\\cli.js" %*`];
     expect(resolveShim(write('claude.cmd', switches)).argsPrefix).toEqual(['--no-warnings', '--enable-source-maps', script]);
   });
 
@@ -99,15 +103,17 @@ describe.skipIf(!windows)('started for real', () => {
   const run = (command, args) => {
     const out = path.join(base, 'argv.json');
     fs.rmSync(out, { force: true });
+    const cli = path.join(base, 'cli.js');
+    fs.writeFileSync(cli, SCRIPT);
     const start = spawnParams(resolveCommand(command), args);
-    const r = spawnSync(start.command, start.args, { shell: start.shell, windowsHide: true, encoding: 'utf8', env: { ...process.env, DEMO_OUT: out } });
+    const r = spawnSync(start.command, start.args, { shell: start.shell, windowsHide: true, encoding: 'utf8', env: { ...process.env, DEMO_OUT: out, DEMO_CLI: cli } });
     return { shell: start.shell, stderr: r.stderr, argv: fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null };
   };
 
   it('through an npm shim every argument arrives as it is, % and line breaks too', () => {
     target('cli.js', SCRIPT);
     const args = [...hostile(), '100 %PATH%', '%', 'one\r\ntwo'];
-    expect(run(write('claude.cmd', nodeShim), args)).toMatchObject({ shell: false, argv: args });
+    for (const shim of [nodeShim, nodeShim12]) expect(run(write('claude.cmd', shim), args)).toMatchObject({ shell: false, argv: args });
     expect(fs.existsSync(canary())).toBe(false);
   });
 
@@ -120,12 +126,46 @@ describe.skipIf(!windows)('started for real', () => {
     expect(fs.existsSync(canary())).toBe(false);
   }, 60_000);
 
+  // [lines of the wrapper, arguments it would change]. SCRIPT is found by its
+  // variable: `call` doubles the ^ of the folder's name as well.
+  const start = `"${process.execPath}" "%DEMO_CLI%"`;
+  it.each([
+    ['call', [`@call ${start} %*`], ['a^b', '^" & x']],
+    ['call and a variable', ['@set ARGS=%*', `@call ${start} %ARGS%`], ['a^b']],
+    ['delayed expansion', ['@echo off', 'setlocal EnableDelayedExpansion', `${start} %*`], ['!DEMO_OUT!', 'a!']],
+    ['"%1"', ['@echo off', 'if "%1"=="-x" exit /b 1', `${start} %*`], ['a b', 'a & echo x>canary.txt', 'x"y']],
+    ['"%*"', ['@echo off', 'set "ARGS=%*"', `${start} %ARGS%`], ['a b', 'a & echo x>canary.txt']],
+    ['a bare %~1', ['@echo off', 'set FIRST=%~1', `${start} %*`], ['a & echo x>canary.txt']],
+    ['nothing of the kind', ['@echo off', 'rem call "%1"', 'if "%~1"=="-x" exit /b 1', `${start} %*`], []],
+  ])('a wrapper with %s: an argument arrives as it is or is refused', (_, lines, refused) => {
+    const file = write('claude.cmd', lines);
+    for (const arg of refused) expect(() => run(file, [arg]), arg).toThrow(/cannot pass on an argument unchanged/);
+    for (const arg of [...hostile(), 'a^b', '-p']) {
+      let got;
+      try {
+        got = run(file, [arg]);
+      } catch (err) {
+        expect(err.message, arg).toMatch(/KAPREK_CLAUDE_PATH/);
+        continue;
+      }
+      expect(got, arg).toMatchObject({ argv: [arg] });
+    }
+    expect(run(file, ['-p', '--model', 'demo'])).toMatchObject({ argv: ['-p', '--model', 'demo'] });
+    expect(fs.existsSync(canary())).toBe(false);
+  }, 120_000);
+
+  it('"%1" only concerns the first argument', () => {
+    const lines = ['@echo off', 'if "%1"=="-x" exit /b 1', `${start} %*`];
+    expect(run(write('claude.cmd', lines), ['-p', 'a & b'])).toMatchObject({ argv: ['-p', 'a & b'] });
+    expect(() => run(write('claude.cmd', [...lines, 'shift']), ['-p', 'a & b'])).toThrow(/unchanged/);
+  });
+
   it('a turn runs from such a folder', async () => {
     const say = (o) => `process.stdout.write(${JSON.stringify(`${JSON.stringify(o)}\n`)});`;
     target('cli.js', `process.stdin.once('data', () => {${say({ type: 'system', subtype: 'init', session_id: 'demo', tools: [] })}${say({ type: 'result', subtype: 'success', is_error: false, session_id: 'demo', result: 'ok' })}process.stdin.destroy();});`);
     const before = process.env.KAPREK_CLAUDE_PATH;
     try {
-      for (const lines of [nodeShim, [`@"${process.execPath}" "%~dp0node_modules\\demo\\cli.js" %*`]]) {
+      for (const lines of [nodeShim, nodeShim12, [`@"${process.execPath}" "%~dp0node_modules\\demo\\cli.js" %*`]]) {
         process.env.KAPREK_CLAUDE_PATH = write('claude.cmd', lines);
         expect(await startTurn({ cwd: base, prompt: 'demo' })).toMatchObject({ sessionId: 'demo', error: null });
       }

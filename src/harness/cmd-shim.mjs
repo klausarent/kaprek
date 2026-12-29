@@ -9,7 +9,8 @@
 //    it. resolveShim() reads that name, and the program starts without cmd.exe:
 //    every argument arrives as it is.
 // 2. Any other wrapper goes through cmd.exe with everything quoted, and what
-//    quotes cannot hold back is refused.
+//    quotes cannot hold back is refused. So is what the wrapper's own lines
+//    would change, see unsafeIn().
 //
 // No child_process here: the callers in this directory spawn.
 import fs from 'node:fs';
@@ -24,7 +25,8 @@ const SHIM_LINES = new Set([
   'if exist "%dp0%\\node.exe" (', 'set "_prog=%dp0%\\node.exe"', ') else (', 'set "_prog=node"', 'set pathext=%pathext:;.js;=;%', ')',
 ]);
 const EXE_LINE_RE = /^"%dp0%\\([^"%]+\.exe)"\s+%\*$/i;
-const NODE_LINE_RE = /^endlocal & goto #_undefined_# 2>nul \|\| title %comspec% & "%_prog%"((?: --?[\w=.-]+)*)\s+"%dp0%\\([^"%]+\.[cm]?js)"\s+%\*$/i;
+// npm 12 moved the PATHEXT line in here.
+const NODE_LINE_RE = /^endlocal & goto #_undefined_# 2>nul \|\| title %comspec% & (?:set pathext=%pathext:;\.js;=;% & )?"%_prog%"((?: --?[\w=.-]+)*)\s+"%dp0%\\([^"%]+\.[cm]?js)"\s+%\*$/i;
 
 /** The program an npm shim starts, as {command, argsPrefix}, or null when the file is not one or its program is missing. */
 export function resolveShim(file) {
@@ -56,6 +58,48 @@ export function resolveCommand(command) {
   return target ? { ...target, useShell: false } : { command, argsPrefix: [], useShell: true };
 }
 
+const PLAIN_WORD_RE = /^[\w.:\\/@+~-]*$/;
+
+/**
+ * What the wrapper `file` would do to its arguments: a function that gives the
+ * reason why argument `i` (counted from 0) cannot go through it, or undefined.
+ *
+ * Its lines are read, not run. A .cmd file it starts in turn is not looked at.
+ */
+function unsafeIn(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return () => undefined; // cmd.exe says so when it starts
+  }
+  const lines = text.split(/\r?\n/).filter((l) => !/^\s*(?:@?\s*rem\b|::)/i.test(l)).map((l) => l.replace(/%%/g, ''));
+  // set ARGS=%* hands them on under another name.
+  const names = new Map();
+  for (const l of lines) {
+    const set = /\bset\s+"?(\w+)=[^%]*(%(?:\*|(?:~[a-z$:]*)?[1-9]))/i.exec(l);
+    if (set) names.set(set[1].toLowerCase(), set[2]);
+  }
+  const delayed = /\benabledelayedexpansion\b|\/v(?::on)?\b/i.test(text);
+  const bare = new Set(); // the arguments that lose their quotes: '*' or a number
+  let called = false;
+  for (const l of lines) {
+    const line = l.replace(/%(\w+)%/g, (all, name) => names.get(name.toLowerCase()) ?? all);
+    for (const m of line.matchAll(/%(?:\*|(~[a-z$:]*)?([1-9]))/gi)) {
+      if (/\bcall\b/i.test(line.slice(0, m.index))) called = true;
+      const inQuotes = line.slice(0, m.index).split('"').length % 2 === 0;
+      // "%1" puts quotes around quotes, a bare %~1 takes them away.
+      if (inQuotes !== Boolean(m[1])) bare.add(/\bshift\b/i.test(text) ? '*' : (m[2] ?? '*'));
+    }
+  }
+  return (arg, i) => {
+    if (!PLAIN_WORD_RE.test(arg) && (bare.has('*') || bare.has(String(i + 1)))) return 'it takes the quotes off this argument';
+    if (called && arg.includes('^')) return 'its `call` doubles every ^';
+    if (delayed && (arg.includes('!') || (arg.includes('^') && text.includes('!')))) return 'its delayed expansion reads ! and ^';
+    return undefined;
+  };
+}
+
 /**
  * One word of a cmd.exe line, safe to read twice: by cmd.exe, and by the
  * wrapper it starts, which passes its arguments on as %*. In quotes
@@ -66,7 +110,7 @@ export function resolveCommand(command) {
  * line).
  */
 function quoteForCmd(word) {
-  if (/^[\w.:\\/@+~-]+$/.test(word)) return word;
+  if (word && PLAIN_WORD_RE.test(word)) return word;
   if (/[%\r\n\0]/.test(word)) {
     throw new Error('cmd.exe cannot pass on an argument with % or a line break safely; point kaprek at the program itself instead of a .cmd file (KAPREK_CLAUDE_PATH)');
   }
@@ -77,5 +121,10 @@ function quoteForCmd(word) {
 export function spawnParams({ command, argsPrefix = [], useShell }, args) {
   if (!useShell) return { command, args: [...argsPrefix, ...args], shell: false };
   if (/["%\r\n\0]/.test(command)) throw new Error(`cmd.exe cannot start a path with %, a quote or a line break: ${command}`);
+  const unsafe = unsafeIn(command);
+  args.forEach((arg, i) => {
+    const reason = unsafe(arg, i);
+    if (reason) throw new Error(`${command} cannot pass on an argument unchanged (${reason}); point kaprek at the program itself instead of a .cmd file (KAPREK_CLAUDE_PATH)`);
+  });
   return { command: quoteForCmd(command), args: args.map(quoteForCmd), shell: true };
 }
